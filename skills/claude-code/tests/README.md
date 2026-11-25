@@ -24,7 +24,8 @@ malformed negotiation, unreviewed structural evidence, changed UUID/process/imag
 unknown receipts across upgrades, platform negatives and conservative lexer tests.
 `test_version_skew.py` holds the 2026-11-13 regressions: the observed 2.1.323
 supervisor with a 2.1.322 worker whose binary was deleted, a future unreviewed
-2.1.330 build, the agents-UI route guards, and the refusals skew must not bypass.
+2.1.330 build, the observed 2.1.332 supervisor with a 2.1.331 worker, optional
+version subprocess failures, the route guards, and the refusals skew must not bypass.
 The fake supervisor refuses `nextTurn` for a different-build worker exactly like
 the real one, and every test asserts the helper never triggers that refusal.
 The tiny independently written syntax fixtures are not vendor source excerpts.
@@ -53,8 +54,9 @@ observed in the live 2.1.309 canary. Both must be same-user live processes, eith
 the same PID or a direct parent/child pair. Their process start times and
 relationship are rechecked immediately before reply. The bridge
 pins the socket identity and kernel peer across checks and reply, uses normal
-local auth, sets `nextTurn: true`, and sends exactly once. There is no daemon
-startup, auth refresh retry, registry edit, CLI resume, fork, or queue watcher.
+local auth, sets `nextTurn: true` only for the same-build queue route, and makes
+at most one reply attempt. There is no daemon startup, auth refresh retry,
+registry edit, CLI resume, fork, or queue watcher.
 
 Receipts in `native-replies-v1/` are separate from Claude's own files. A fsynced
 unknown reservation precedes the only reply attempt. ACK means accepted, not

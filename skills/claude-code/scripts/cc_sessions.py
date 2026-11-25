@@ -43,14 +43,18 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def run(args, cwd=None, timeout=60):
+def run(args, cwd=None, timeout=60, *, optional=False):
     try:
         p = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
                            timeout=timeout, stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
-        die("The configured executable was not found. Install Claude Code or set CLAUDE_BIN.", 127)
-    except subprocess.TimeoutExpired:
-        die("The configured CLI did not answer within %ss. No automatic retry." % timeout)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+        if optional:
+            return 1, "", ""
+        if isinstance(exc, FileNotFoundError):
+            die("The configured executable was not found. Install Claude Code or set CLAUDE_BIN.", 127)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            die("The configured CLI did not answer within %ss. No automatic retry." % timeout)
+        raise
     out = ANSI.sub("", p.stdout)
     err = "\n".join(line for line in ANSI.sub("", p.stderr).splitlines()
                     if not line.startswith("claude: "))
@@ -70,7 +74,7 @@ def cli_version():
     version is reported, not refused. Exactly one complete token is required to
     report a value; nothing is truncated or guessed.
     """
-    code, out, _ = run([CLAUDE, "--version"], timeout=15)
+    code, out, _ = run([CLAUDE, "--version"], timeout=5, optional=True)
     hits = re.findall(r"(?<![\w.+-])\d+\.\d+\.\d+[\w.+-]*", out)
     if code or len(hits) != 1 or not VERSION_TOKEN.fullmatch(hits[0]):
         return None
@@ -393,8 +397,8 @@ def cmd_send(a):
         try:
             response = bridge.reply(s, a.message)
             receipt.update(response, status="accepted", note=(
-                "Accepted by the supervisor for the same session, delivered the way the agents UI does "
-                "because the worker is a different build. Consumption is not observed."
+                "Accepted by the supervisor for the same session through the agents UI reply route "
+                "because the worker is a different build. Not a next-turn queue or proof of consumption."
                 if target["route"] == AGENTS_UI else
                 "Accepted into the same native session's safe-boundary queue. "
                 "Consumption is not observed; multiple messages may share a turn."))

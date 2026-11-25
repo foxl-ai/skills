@@ -170,6 +170,18 @@ that opens in between could receive the text as its answer; the window is the
 same as a human typing into the agents UI. The helper cannot set
 `skipSlashCommands` on this route, which is why `/` and `!` text is refused there.
 
+## Validation status (2026-11-25)
+
+macOS: configured native CLI and supervisor 2.1.332, existing worker 2.1.331.
+Targeted read-only `doctor` negotiated protocol 1 and `carriedPromptsFormat: 1`,
+reported unreviewed structure and a different worker image, and selected
+`agents-ui-reply` with `send_ready: true`. A prior authorized ordinary reply
+on this pair had an accepted receipt on that route; that is not evidence of
+transcript consumption. No new live reply was sent for this skill update and
+neither binary was added to the structural hash list. Offline regressions
+cover the pair, stable-key deduplication and a failed optional version subprocess.
+A failed version query does not substitute for the required session identity read.
+
 ## Validation status (2026-11-13)
 
 Live macOS state: Toolbox CLI 2.1.323.1727, supervisor 2.1.323 (its image

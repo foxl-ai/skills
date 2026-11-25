@@ -64,9 +64,12 @@ On Windows use the agents UI for replies. Spawn, list, status and stop remain
 normal CLI operations there; no POSIX process probes or receipt writes run.
 **Version differences never block a send by themselves.** Claude Code updates
 often, and older sessions keep running under a newer supervisor (the updater may
-even delete their old binary). `doctor` and `send` report the CLI, supervisor and
-worker versions, `skew: true` and a short warning, then continue. What decides is
-the live capability: integer protocol 1 and `carriedPromptsFormat: 1`. A build
+even delete their old binary). `doctor` and `send` report the available versions
+and the route. A failed or timed-out `claude --version` is informational; the
+configured CLI must still identify the exact session. `skew: true` is a routing
+condition, not an error: on acceptance, report normal skew and any unreviewed
+structure in one line, not as a failure or a reason to upgrade or restart.
+What decides is the live capability: integer protocol 1 and `carriedPromptsFormat: 1`. A build
 whose reply structure has not been reviewed yet is reported as
 `negotiated-unreviewed-build` (`reviewed_build: false`), not refused.
 
@@ -92,11 +95,11 @@ below if blocked. See `reference/compatibility.md` for the policy and proof limi
 ## What to report
 
 `accepted: true, queued: true` means the supervisor acknowledged the reply for the
-same ID (`route: next-turn-queue`: its safe-boundary queue; `agents-ui-reply`: the
-way the agents UI delivers it). Say **"queued in the existing session"**, not
-"Claude has read it", and mention any `warnings` (for example version skew) in one
-line. Native scheduling may combine messages in one turn. There is no guaranteed
-queue position, one-turn-per-message rule, or consumption acknowledgement.
+same ID. For `next-turn-queue`, say **"queued in the existing session"**;
+for `agents-ui-reply`, say **"accepted for the existing session via the agents UI reply route"**.
+The shared `queued` field does not give the agents UI route next-turn semantics.
+Neither acknowledgement means Claude has read it. Native scheduling may combine
+messages in one turn; there is no guaranteed queue position or one turn per message.
 `observed: false` explicitly means unverified.
 The bridge queues ordinary prompt text. It does not answer permission dialogs,
 select a structured question's choice, or execute `/model`, `/stop` and other

@@ -88,6 +88,52 @@ class VersionSkewTests(IsolatedCase):
         self.assertEqual(repeat["route"], "agents-ui-reply")
         self.assertEqual(self.reply_count(), 1)
 
+    def test_observed_332_supervisor_with_331_worker_uses_ui_route_once(self):
+        self.versions("2.1.332", "2.1.332", "2.1.331")
+        (self.root / "version.txt").write_text("2.1.332 (Claude Code)\n")
+        with patch.object(contract, "attest_image", side_effect=contract.ContractError("unreviewed")):
+            code, report = self.call("doctor", SID, "--json")
+            self.assertEqual(code, 0, report)
+            self.assertEqual((report["cli_version"], report["daemon_version"], report["worker_version"]),
+                             ("2.1.332", "2.1.332", "2.1.331"))
+            self.assertFalse(report["reviewed_build"])
+            self.assertTrue(report["target"]["send_ready"])
+            self.assertEqual(self.reply_count(), 0)
+            for duplicate in (False, True):
+                code, result = self.call("send", SID, TEXT, "--request-id", "observed-332-331")
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["duplicate_suppressed"], duplicate)
+                self.assertEqual((result["id"], result["sessionId"]), (SID, UUID))
+                self.assertEqual(result["route"], "agents-ui-reply")
+                self.assertTrue(result["accepted"] and result["skew"])
+                self.assertFalse(result["observed"])
+                self.assertIn("Not a next-turn queue or proof of consumption", result["note"])
+        self.assertEqual(self.reply_count(), 1)
+        self.assertNotIn("nextTurn", self.replies()[0])
+
+    def test_optional_version_probe_failure_does_not_break_safe_reply(self):
+        self.versions("2.1.332", "2.1.332", "2.1.331")
+        actual = subprocess.run
+        for index, error in enumerate((subprocess.TimeoutExpired(["claude", "--version"], 5),
+                                       FileNotFoundError(), PermissionError(),
+                                       UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte"))):
+            def version_fails(args, *rest, **kwargs):
+                if args[1:] == ["--version"]:
+                    raise error
+                return actual(args, *rest, **kwargs)
+            with self.subTest(error=type(error).__name__), patch.object(helper.subprocess, "run", version_fails):
+                code, report = self.call("doctor", SID, "--json")
+                self.assertEqual(code, 0, report)
+                self.assertIsNone(report["cli_version"])
+                self.assertIsNone(report["cli_daemon_skew"])
+                self.assertTrue(any("CLI version could not be read" in w for w in report["warnings"]))
+                code, result = self.call("send", SID, TEXT, "--request-id", "version-fails-%d" % index)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["route"], "agents-ui-reply")
+                self.assertTrue(result["accepted"])
+        self.assertEqual(self.reply_count(), 4)
+        self.assertTrue(all("nextTurn" not in reply for reply in self.replies()))
+
     def test_future_unreviewed_330_build_with_protocol_1_proceeds(self):
         unreviewed = patch.object(contract, "attest_image",
                                   side_effect=contract.ContractError("reply/handoff/receive structure differs"))
