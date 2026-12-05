@@ -1,7 +1,7 @@
 ---
 name: healthcheck
 description: "Read-only security posture check of this computer (macOS, Linux or Windows): disk encryption, firewall, OS updates, remote access, listening ports, backups, then a remediation plan applied only step by step with the user's approval. Use when the user asks if their machine is secure, to harden it, or to audit open ports."
-enabled: false
+enabled: true
 tags: security, hardening, audit, firewall, macos, linux, windows
 ---
 
