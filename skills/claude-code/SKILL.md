@@ -41,8 +41,27 @@ Prefer the exact 8-character native ID. A unique name or full session UUID may
 resolve to it, but ambiguous names are refused. Legacy copy IDs are never
 silently redirected. Inspect history, confirm the current ID, then use that ID.
 
-Spawn options: `--mode bypass|auto|acceptEdits|plan`, `--model`, `--effort`,
-`--worktree NAME`, `--no-worktree`. Existing defaults are unchanged.
+Spawn options: `--mode bypass|auto|acceptEdits|plan|default`, `--model`, `--effort`,
+`--worktree NAME`, `--no-worktree`, `--foxl-hook auto`. Existing defaults are unchanged.
+
+## In a Foxl chat
+
+The person can mention a background session in a Foxl chat (`@` in the composer).
+Foxl sends the message with `send` and posts the session's reply in that chat; you
+do not relay it. To read what a session wrote yourself:
+
+```bash
+python3 <skill-dir>/scripts/cc_participant.py read ID|NAME [--after N] --json
+```
+
+It prints the session's own words and a one-line name of each tool call after
+transcript line N, the `next` line to pass next time, and `turn_done`. Never tool
+results, the session's instruction files or its job state.
+
+When the person wants to approve a new session's steps from Foxl, spawn it with
+`--foxl-hook auto`: each permission prompt then shows as Allow and Deny in Foxl,
+and runs only after the person's answer. Without it the session runs as before
+(bypass by default). `--foxl-hook` never runs with `--mode bypass`.
 
 ## New task versus follow-up
 

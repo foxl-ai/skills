@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -35,7 +36,39 @@ MODES = {
     "auto": ["--permission-mode", "auto"],
     "acceptEdits": ["--permission-mode", "acceptEdits"],
     "plan": ["--permission-mode", "plan"],
+    "default": ["--permission-mode", "default"],
 }
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cc_permission_hook.py")
+
+
+def foxl_hook_settings(sock):
+    """`--settings` JSON that sends this session's permission prompts to Foxl chat.
+
+    Only the PermissionRequest hook (cc_permission_hook.py), for every tool; no rule, mode or
+    other setting. The hook's 600 s timeout is Claude Code's documented default for command
+    hooks; the hook answers nothing after 590 s, so Claude Code's own prompt stays.
+    """
+    if not os.path.isabs(sock) or os.path.realpath(sock) != sock:
+        die("--foxl-hook takes the absolute, canonical path of Foxl's permission socket.")
+    command = "python3 %s --socket %s" % (shlex.quote(HOOK), shlex.quote(sock))
+    return json.dumps({"hooks": {"PermissionRequest": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 600}]}]}},
+        separators=(",", ":"))
+
+
+def foxl_socket(value):
+    """`--foxl-hook auto`: Foxl's prompt channel under its home (FOXL_HOME, else ~/.foxl).
+
+    Any other value is the socket's path. Foxl listens there while it runs (its server's
+    agent-sessions/permission-socket.ts), in a directory only this user can enter.
+    """
+    if value != "auto":
+        return value
+    home = os.environ.get("FOXL_HOME") or os.path.join(os.path.expanduser("~"), ".foxl")
+    path = os.path.realpath(os.path.join(home, "as", "p.sock"))
+    if not os.path.exists(path):
+        die("Foxl's prompt channel is not open on this computer. Open Foxl, or start without --foxl-hook.")
+    return path
 
 
 def die(msg, code=1):
@@ -196,7 +229,7 @@ def summary(s):
         headline = ""
     return {
         "id": s["id"], "name": s.get("name") or "", "state": state,
-        "running": bool(s.get("pid")), "cwd": s.get("cwd") or "",
+        "running": bool(s.get("pid")), "kind": s.get("kind") or "", "cwd": s.get("cwd") or "",
         "started": ago(s.get("startedAt")), "headline": one_line(headline),
         "sessionId": s.get("sessionId"), "native_queue_depth": None,
     }
@@ -253,7 +286,16 @@ def cmd_start(a):
     cwd = os.path.abspath(os.path.expanduser(a.cwd))
     if not os.path.isdir(cwd):
         die(f"No such directory: {cwd}")
-    args = [CLAUDE, "--bg"] + MODES[a.mode]
+    # With Foxl's hook the person answers prompts in chat, so a mode that skips them is refused.
+    if a.foxl_hook:
+        a.foxl_hook = foxl_socket(a.foxl_hook)
+    mode = a.mode or ("default" if a.foxl_hook else "bypass")
+    if a.foxl_hook and mode == "bypass":
+        die("--foxl-hook sends permission prompts to the person; it never runs with --mode bypass.")
+    a.mode = mode
+    args = [CLAUDE, "--bg"] + MODES[mode]
+    if a.foxl_hook:
+        args += ["--settings", foxl_hook_settings(a.foxl_hook)]
     if a.name:
         args += ["-n", a.name]
     if a.model:
@@ -487,7 +529,10 @@ def main(argv=None):
     st.add_argument("--name")
     st.add_argument("--worktree")
     st.add_argument("--no-worktree", action="store_true")
-    st.add_argument("--mode", choices=sorted(MODES), default="bypass")
+    st.add_argument("--mode", choices=sorted(MODES), default=None,
+                    help="default: bypass, or default with --foxl-hook")
+    st.add_argument("--foxl-hook", metavar="SOCKET",
+                    help="send this session's permission prompts to Foxl chat through this socket (auto: Foxl's own)")
     st.add_argument("--model")
     st.add_argument("--effort")
     st.add_argument("prompt", nargs=argparse.REMAINDER)
