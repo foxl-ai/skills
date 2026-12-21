@@ -22,6 +22,13 @@ command work. An explicit standalone selection does not change the default.
 New sessions use supported `--bg` (Claude Code 2.1.284+), with the project's
 existing trust confirmation. Do not bypass trust or permission prompts.
 
+**Same config directory.** The helper reads `CLAUDE_CONFIG_DIR` (default `~/.claude`)
+and the CLI it runs inherits the same value. Each directory has its own supervisor
+and sessions. Set an absolute, canonical path; `~` or a relative path is refused,
+because the CLI takes it literally. If `CLAUDE_BIN` is a wrapper that selects its own
+directory, export `CLAUDE_CONFIG_DIR` with that directory too, or the helper looks
+at another one. Leave it unset if the CLI uses the default.
+
 ## Commands
 
 | Command | Meaning |
@@ -63,6 +70,48 @@ When the person wants to approve a new session's steps from Foxl, spawn it with
 and runs only after the person's answer. Without it the session runs as before
 (bypass by default). `--foxl-hook` never runs with `--mode bypass`.
 
+## Version check before a new session
+
+Right before `spawn`, the helper compares the configured CLI with the running
+supervisor (one read-only ping). Read `version_check` in the result:
+
+- `preflight-match`: same build. A wrapper label's fourth number
+  (`2.1.353.2055`) is the wrapper's build and is not compared with a three-part version.
+- `unverified-no-supervisor`, `unverified-platform`, `unverified-config-path`: nothing
+  could be compared. The session was started; say "unverified", not "matched".
+- Refused with `EVERSION`: different builds, or an unreadable CLI version beside a
+  running supervisor. No session was started. Report both versions. After an update
+  the supervisor normally moves to the new build itself; `claude daemon status`
+  shows it. Never restart it, stop sessions or switch binaries to force a match.
+
+It is a preflight, not proof of the new worker's build: an update can land in
+between. Once the session is live, `doctor ID --json` shows its actual version.
+`config_dir_confirmed: false` means the new session was not seen in the helper's
+config directory. Check the directory setting above; do not start it again.
+
+The helper's own CLI calls get `DISABLE_AUTOUPDATER=1`, except a `--bg` call with no
+known supervisor, which could pass it on to the one it starts. No setting is changed,
+and updates by other Claude processes still happen. Existing sessions on an older
+build are left alone and still take replies (see below).
+
+## Model and effort
+
+`--model` and `--effort` are passed on unchanged; without them the session uses the
+person's own settings. Do not add either unless the person asks.
+
+- Opus 5.6 and Sonnet 5.6 start at `medium` effort, and a level saved for 5.5 does not
+  carry over. Pass `--effort xhigh` when it is wanted. `CLAUDE_CODE_EFFORT_LEVEL`
+  overrides `--effort`, and an organization or `maxEffortLevel` cap can lower it.
+- Both have a 1M context window without a suffix. `[1m]` on them is accepted and
+  changes nothing; quote it in a shell (`--model 'opus[1m]'`).
+- Model IDs and availability depend on the provider, region, organization and
+  account. Bedrock uses IDs such as `global.anthropic.claude-opus-5-6`. An ID that
+  works on one account may be refused on another.
+- Anthropic recommends 2.1.354 or later for the 5.6 models. A wrapper has its own
+  release line: do not replace it with a standalone build to reach that number.
+- A started session does not prove which model answered. If it matters, check the
+  model recorded in the session's transcript, and report a fallback as a fallback.
+
 ## New task versus follow-up
 
 For a **new task**, confirm the folder rather than guessing between repos. Write
@@ -81,7 +130,7 @@ Never change keys to evade an `unknown` outcome.
 Native `send` is an **unsupported private POSIX bridge**, not an official CLI command.
 On Windows use the agents UI for replies. Spawn, list, status and stop remain
 normal CLI operations there; no POSIX process probes or receipt writes run.
-**Version differences never block a send by themselves.** Claude Code updates
+**Version differences never block a send by themselves** (only a new spawn, above). Claude Code updates
 often, and older sessions keep running under a newer supervisor (the updater may
 even delete their old binary). `doctor` and `send` report the available versions
 and the route. A failed or timed-out `claude --version` is informational; the
@@ -144,6 +193,9 @@ what finished. Names are only handles. Run `status ID` only for a session the
 person asks about, and read nothing unrelated to the question. `blocked_kind` is
 `question` only when the job recorded one; otherwise it may be awaiting review.
 Report results from transcripts separately from send acknowledgement receipts.
+
+Only background sessions are listed. A `claude` open in a terminal has no ID to send
+to or stop; `overview` counts those as `roster.interactive_not_listed`.
 
 ## Legacy migration and safety
 

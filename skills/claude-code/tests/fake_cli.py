@@ -9,6 +9,8 @@ root = Path(os.environ["FAKE_CC_ROOT"])
 args = sys.argv[1:]
 with (root / "calls.jsonl").open("a", encoding="utf-8") as stream:
     stream.write(json.dumps(args) + "\n")
+with (root / "autoupdater.jsonl").open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps([args[:1], os.environ.get("DISABLE_AUTOUPDATER")]) + "\n")
 if args == ["--version"]:
     print((root / "version.txt").read_text())
 elif args == ["--help"]:

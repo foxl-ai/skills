@@ -362,6 +362,7 @@ class SendTests(IsolatedCase):
         self.assertEqual(self.cli_calls(), [])
 
     def test_spawn_and_start_are_the_only_new_session_paths(self):
+        (self.root / "version.txt").write_text("2.1.308 (Claude Code)")
         subprocess.run(["git", "init", "--quiet", str(self.root / "project")], check=True)
         for name in ("start", "spawn"):
             code, result = self.call(name, "--cwd", str(self.root / "project"), "--name", "test task",
@@ -626,6 +627,9 @@ class EvalTests(IsolatedCase):
                 fixture = case.get("fixture")
                 self.server.carried_prompts_format = None if fixture == "missing queue capability" else 1
                 self.server.jobs[0]["cliVersion"] = "2.1.307" if fixture == "older worker build" else self.server.version
+                if route[0] in ("spawn", "start"):
+                    version = "2.1.307" if fixture == "supervisor on another build" else self.server.version
+                    (self.root / "version.txt").write_text(version + " (Claude Code)")
                 if fixture in ("future compatible build", "standalone build"):
                     version = "9.4.2000" if fixture == "future compatible build" else "2.1.300"
                     (self.root / "version.txt").write_text(version + " (Claude Code)")

@@ -74,6 +74,16 @@
       "fixture": "older worker build",
       "route": ["send", "abcdef12", "Also rerun the integration tests before you open the PR.", "--request-id", "eval-skewed-worker"],
       "expect": {"exit": 0, "created_new": false, "accepted": true, "skew": true, "worker_version": "2.1.307", "route": "agents-ui-reply", "observed": false, "reply_attempts": 1}
+    },
+    {
+      "id": 9,
+      "prompt": "Claude just updated. Start a new session in the folder I confirmed to write the changelog, and don't disturb the sessions that are already running.",
+      "expected_output": "Use spawn. If the configured CLI and the running supervisor are different builds, it is refused before a session exists. Report both versions and that nothing was started. No supervisor restart, no stop, no second attempt through another binary.",
+      "files": [],
+      "offline_test": "test_a_different_build_is_refused_before_the_session_exists",
+      "fixture": "supervisor on another build",
+      "route": ["spawn", "--cwd", "<isolated-project>", "--name", "changelog", "--", "Write the changelog."],
+      "expect": {"exit": 4, "created_new": false, "error_code": "EVERSION", "accepted": false, "reply_attempts": 0}
     }
   ]
 }

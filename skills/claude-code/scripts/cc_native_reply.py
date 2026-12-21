@@ -259,26 +259,44 @@ class NativeReply:
                 exc.uncertain = True
             raise
         except (FileNotFoundError, ConnectionRefusedError):
-            raise BridgeError("ENODAEMON", "No reachable supervisor at the normal configured endpoint. Nothing was started.",
+            raise BridgeError("ENODAEMON", "No reachable supervisor for this configuration directory. Nothing was started. If its "
+                              "sessions are running, CLAUDE_BIN may select another directory: set CLAUDE_CONFIG_DIR to it.",
                               uncertain=attempted) from None
         except (OSError, ValueError, UnicodeError, ConnectionError, RecursionError):
             # Never echo server errors, auth, raw frames, prompts, or exception buffers.
             raise BridgeError("ETRANSPORT", "The local supervisor exchange failed or timed out.",
                               uncertain=attempted) from None
 
-    def probe(self):
+    def _ping(self):
         reply = self._rpc({"proto": PROTOCOL, "op": "ping"})
         if reply.get("ok") is not True or reply.get("op") != "ping":
             reject("EPROTO", "The supervisor did not acknowledge the read-only ping operation.")
         if type(reply.get("proto")) is not int or reply["proto"] != PROTOCOL:
             reject("EPROTO", "The supervisor must explicitly negotiate integer protocol 1.")
-        if type(reply.get("carriedPromptsFormat")) is not int or reply["carriedPromptsFormat"] != QUEUE_FORMAT:
-            reject("EPROTO", "The supervisor must advertise integer carriedPromptsFormat=1; nextTurn alone is insufficient.")
+        return reply
+
+    @staticmethod
+    def _version(reply):
         version = reply.get("version")
         # Any single version token is fine (future builds, suffixes); it is only
         # compared for skew reporting and mid-request change detection.
         if not isinstance(version, str) or not VERSION_TOKEN.fullmatch(version):
             reject("EPROTO", "The supervisor supplied a missing or malformed version identity.")
+        return version
+
+    def supervisor_version(self):
+        """The running supervisor's version, for a spawn preflight. Grants no reply capability.
+
+        Same socket, peer and protocol checks as probe(), but no queue format (a spawn does
+        not queue a reply) and no control-key read (nothing authenticated follows).
+        """
+        return self._version(self._ping())
+
+    def probe(self):
+        reply = self._ping()
+        if type(reply.get("carriedPromptsFormat")) is not int or reply["carriedPromptsFormat"] != QUEUE_FORMAT:
+            reject("EPROTO", "The supervisor must advertise integer carriedPromptsFormat=1; nextTurn alone is insufficient.")
+        version = self._version(reply)
         if self.daemon_version is not None and self.daemon_version != version:
             reject("ECHANGED", "The supervisor version changed during this request.")
         self.daemon_version = version

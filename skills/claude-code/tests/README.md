@@ -29,6 +29,10 @@ version subprocess failures, the route guards, and the refusals skew must not by
 The fake supervisor refuses `nextTurn` for a different-build worker exactly like
 the real one, and every test asserts the helper never triggers that refusal.
 The tiny independently written syntax fixtures are not vendor source excerpts.
+`test_spawn_alignment.py` covers the spawn preflight (standalone and wrapper labels,
+refusals, unverified cases), the scope of `DISABLE_AUTOUPDATER`, model/effort
+pass-through, config-directory agreement and interactive roster rows. It does not
+exercise a real update or prove a real new worker's version or model.
 
 Transport tests still exercise real private Unix sockets, kernel peer/image lookup,
 process UID/start times and safe file checks. Since the test supervisor is Python,

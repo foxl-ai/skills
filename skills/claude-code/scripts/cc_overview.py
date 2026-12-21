@@ -244,7 +244,7 @@ def cmd_overview(a):
     err = io.StringIO()
     try:
         with contextlib.redirect_stderr(err):
-            items = cs.sessions(include_done=True)
+            items, terminals = cs.roster(include_done=True)
     except SystemExit as e:
         msg = cs.one_line(err.getvalue(), 200)
         print(json.dumps({"schema": SCHEMA, "error": "roster_unavailable", "detail": msg, "exit": e.code,
@@ -318,7 +318,7 @@ def cmd_overview(a):
     out = {
         "schema": SCHEMA,
         "observed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "roster": {"reads": 2, "ms": roster_ms, "total": len(rows)},
+        "roster": {"reads": 2, "ms": roster_ms, "total": len(rows), "interactive_not_listed": terminals},
         "counts": counts,
         "sessions": sessions,
         "recently_finished": finished,
@@ -356,6 +356,7 @@ def main(argv=None):
     ov.add_argument("--detail-timeout", type=float, default=20.0)
     ov.add_argument("--no-pr", action="store_true", help="skip the per-session `gh pr view` (network)")
     a = p.parse_args(argv)
+    cs.require_absolute_config()
     cmd_overview(a)
 
 

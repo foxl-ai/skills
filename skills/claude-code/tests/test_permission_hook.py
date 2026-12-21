@@ -152,6 +152,10 @@ class StartWithFoxlHook(IsolatedCase):
     """`start --foxl-hook`: the new session asks its prompts (`default` mode) and carries only the hook's settings;
     a bypass start is refused before any CLI call; without the flag a start is the bypass start it always was."""
 
+    def setUp(self):
+        super().setUp()
+        (self.root / "version.txt").write_text("2.1.308 (Claude Code)")  # The fake supervisor's build.
+
     def project(self):
         p = self.root / "project"
         p.mkdir(exist_ok=True)
