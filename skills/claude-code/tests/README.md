@@ -30,7 +30,9 @@ The fake supervisor refuses `nextTurn` for a different-build worker exactly like
 the real one, and every test asserts the helper never triggers that refusal.
 The tiny independently written syntax fixtures are not vendor source excerpts.
 `test_spawn_alignment.py` covers the spawn preflight (standalone and wrapper labels,
-refusals, unverified cases), the scope of `DISABLE_AUTOUPDATER`, model/effort
+unverified cases). `OwnInstallation` holds a table of states of the person's own
+installation to one rule: a new session starts. Only another user's endpoint is refused.
+It also covers the scope of `DISABLE_AUTOUPDATER`, model/effort
 pass-through, config-directory agreement and interactive roster rows. It does not
 exercise a real update or prove a real new worker's version or model.
 

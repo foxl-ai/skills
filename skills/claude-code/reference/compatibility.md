@@ -42,36 +42,36 @@ type replies into `claude agents` by hand. The policy is now permissive:
 
 ## Spawn preflight policy (2026-12-22)
 
-A reply goes to a worker that already exists, so skew only picks its route. A new
-session can be a skewed worker from the start, which the next-turn queue then cannot
-reach. So `spawn` compares the two first:
+**The check reports. It never decides, except for another user's endpoint.** `claude
+--bg` starts sessions without it, and versions of this helper before 2026-12-22 had no
+check. Two versions merged earlier that day refused more (an older CLI, a slow or unknown
+answer, loose permissions, a relative config path) and so stopped ordinary installs from
+starting work. A regression test now holds a table of such states to "it starts".
 
-- **CLI newer than the supervisor: started, `different-build` with a warning.** Every
-  ordinary installation passes through this state after an update, and Anthropic
-  documents the supervisor moving to the new version by itself. Refusing here would
-  make `spawn` fail where plain `claude --bg` is not documented to. Follow-ups to such
-  a worker use the `agents-ui-reply` route until the builds agree.
-- **CLI older than the supervisor: refused with `EVERSION`.** That is a stale second
-  installation, and the person can fix it with `claude update` or `CLAUDE_BIN`.
-- Same x.y.z with a different suffix cannot be ordered: started, `different-build`.
-- Unreadable CLI version: started, `unverified-cli-version`.
-
-Further rules:
+| State | `alignment` |
+|---|---|
+| Same build | `preflight-match` |
+| CLI newer or older than the supervisor, or a suffix that cannot be ordered | `different-build` with a `warning` |
+| CLI version unreadable | `unverified-cli-version` |
+| No supervisor | `unverified-no-supervisor` |
+| No answer in time, or replaced during the ping | `unverified-no-answer` |
+| Another protocol, or a malformed or oversized answer | `unverified-protocol` |
+| Socket, its directories or `daemon/` are this user's with unexpected permissions | `unverified-permissions` |
+| Config directory is linked, relative, `~`, or writable by a group or others | `unverified-config-path`, not pinged |
+| Windows, or no peer check | `unverified-platform` |
+| Anything else that is not foreign | `unverified` |
+| Socket or its directories owned by another user, or served by one | **refused, `EFOREIGN`** |
 
 - The ping gets the same socket, peer and protocol 1 checks as a send. It does not
   require `carriedPromptsFormat` (nothing is queued) and does not read the control
-  key (nothing is authenticated), so a build that cannot take a reply can still spawn.
-- Versions must be equal, or equal once a four-number wrapper label drops its last
-  number. Suffixes are never dropped. There is no list of accepted builds.
-- A ping without a usable answer is reported as `unverified-*` and does not block the
-  official `--bg` command: no supervisor, no POSIX peer check, no answer within the
-  timeout, a supervisor replaced during the ping, an oversized or malformed answer, or
-  another control protocol. Until later on 2026-12-22 a slow or unknown answer refused
-  the spawn, so a busy computer or a future protocol would have blocked all new work.
-- A config directory that is linked, or that a group or others may write, is not pinged
-  (`unverified-config-path`). `send` still refuses such a directory.
-- An unsafe or foreign socket, socket directory or peer is refused (`EPATH`, `EPEER`).
-- A match does not lock anything. Another client may update between check and start.
+  key (nothing is authenticated).
+- Versions are the same when equal, or equal once a four-number launcher label drops
+  its last number. Other suffixes are never dropped. There is no list of accepted builds.
+- `send` is not relaxed by any of this: it still refuses each unsafe path, an unknown
+  protocol and a foreign peer, because it writes to that socket.
+- A worker on another build is reached with the `agents-ui-reply` route.
+- What an older CLI does to a newer supervisor when it starts a session is Claude
+  Code's own behavior and was not tested here.
 
 ## Why not an exact build list
 

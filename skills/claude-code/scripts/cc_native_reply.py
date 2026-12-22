@@ -41,10 +41,11 @@ MANUAL = ("Use `claude agents` at the computer, select the exact session, press 
 
 
 class BridgeError(Exception):
-    def __init__(self, code, message, uncertain=False):
+    def __init__(self, code, message, uncertain=False, foreign=False):
         super().__init__(message)
         self.code = code
         self.uncertain = uncertain
+        self.foreign = foreign  # Another user owns or serves the endpoint, not only loose permissions.
 
 
 def reject(code, message):
@@ -87,7 +88,7 @@ def peer_identity(sock):
     else:
         reject("EPLATFORM", "Verified local socket peer credentials are unavailable on this platform.")
     if uid != os.getuid() or pid <= 0:
-        reject("EPEER", "The supervisor socket is not served by this user.")
+        raise BridgeError("EPEER", "The supervisor socket is not served by this user.", foreign=uid != os.getuid())
     return uid, pid
 
 
@@ -291,6 +292,16 @@ class NativeReply:
         not queue a reply) and no control-key read (nothing authenticated follows).
         """
         return self._version(self._ping())
+
+    def foreign_endpoint(self):
+        """Whether another user owns the supervisor's socket or its two directories. Reads metadata only."""
+        for path in (self.socket_path.parent.parent, self.socket_path.parent, self.socket_path):
+            try:
+                if os.lstat(path).st_uid != os.getuid():
+                    return True
+            except OSError:
+                return False  # Absent or unreadable: nothing here shows another owner.
+        return False
 
     def probe(self):
         reply = self._ping()
