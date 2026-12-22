@@ -240,6 +240,8 @@ def recently_finished(rows, now, recent_s, n):
 
 
 def cmd_overview(a):
+    # Set here too: run as a script, cc_sessions.py is another module than `cs`, with its own PROJECT.
+    cs.PROJECT = cs.project_dir(getattr(a, "project", None))
     started = time.monotonic()
     err = io.StringIO()
     try:
@@ -355,6 +357,7 @@ def main(argv=None):
     ov.add_argument("--concurrency", type=int, default=6)
     ov.add_argument("--detail-timeout", type=float, default=20.0)
     ov.add_argument("--no-pr", action="store_true", help="skip the per-session `gh pr view` (network)")
+    ov.add_argument("--project", metavar="DIR", help="only sessions started under this folder")
     a = p.parse_args(argv)
     cs.note_config_path()
     cmd_overview(a)

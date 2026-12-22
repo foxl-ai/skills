@@ -11,6 +11,7 @@ defaults to ~/.claude. CC_SESSIONS_STATE defaults to
 $XDG_STATE_HOME/claude-code-sessions or ~/.local/state/claude-code-sessions.
 """
 import argparse
+import errno
 import glob
 import json
 import os
@@ -134,6 +135,11 @@ def cli_version():
     return hits[0]
 
 
+# Optional launch repo for roster reads (`--project`): `claude agents --cwd`, the documented scope, which also
+# keeps sessions that moved into a worktree under it. A name then has to be unique in that project only.
+PROJECT = None
+
+
 def is_terminal_session(s):
     """An `interactive` roster row: a `claude` open in a terminal, documented to have no `id`.
 
@@ -141,6 +147,15 @@ def is_terminal_session(s):
     still a parse failure, never skipped.
     """
     return s.get("kind") == "interactive" and s.get("id") is None
+
+
+def project_dir(value):
+    if not value:
+        return None
+    path = os.path.abspath(os.path.expanduser(value))
+    if not os.path.isdir(path):
+        die(f"No such directory: {path}. Leave out --project to look at every session.")
+    return path
 
 
 def sessions(include_done=True):
@@ -151,6 +166,8 @@ def sessions(include_done=True):
 def roster(include_done=True):
     """(background sessions, number of interactive terminal sessions left out)."""
     args = [CLAUDE, "agents", "--json"] + (["--all"] if include_done else [])
+    if PROJECT:
+        args += ["--cwd", PROJECT]
     code, out, _ = run(args, timeout=15)
     if code:
         die("`claude agents --json` failed. No session mutation was attempted.")
@@ -397,11 +414,27 @@ def start_version_check():
     return dict(check, warning=warning) if warning else check
 
 
-def cmd_start(a):
-    need_bg_support()
-    prompt = " ".join(a.prompt).strip()
+def task_text(a):
+    """The new session's prompt: the words after `--`, then the text of `--prompt-file`."""
+    parts = [" ".join(a.prompt).strip()]
+    if a.prompt_file:
+        try:
+            with open(os.path.expanduser(a.prompt_file), encoding="utf-8-sig") as f:
+                parts.append(f.read().strip())
+        except (OSError, UnicodeError):
+            die(f"Cannot read --prompt-file {a.prompt_file} as UTF-8 text. No session was started.")
+    prompt = "\n\n".join(filter(None, parts))
     if not prompt:
-        die("Give the task after `--`.")
+        die("Give the task after `--` or with --prompt-file.")
+    if "\0" in prompt:
+        die("The task text holds a NUL byte, so it is not plain text. No session was started.")
+    # The prompt is one argument of the CLI, which would read a leading `-` (a page's `---` front matter) as an option.
+    return "\n" + prompt if prompt.startswith("-") else prompt
+
+
+def cmd_start(a):
+    prompt = task_text(a)
+    need_bg_support()
     cwd = os.path.abspath(os.path.expanduser(a.cwd))
     if not os.path.isdir(cwd):
         die(f"No such directory: {cwd}")
@@ -436,7 +469,13 @@ def cmd_start(a):
     args.append(prompt)
     check = start_version_check()
     # Without a known supervisor this call may start one, which would inherit our update switch.
-    code, out, err = run(args, cwd=cwd, timeout=90, hold_updates=check["daemon_version"] is not None)
+    try:
+        code, out, err = run(args, cwd=cwd, timeout=90, hold_updates=check["daemon_version"] is not None)
+    except OSError as exc:
+        if exc.errno != errno.E2BIG:
+            raise
+        die("The task text is too long for one command on this computer. No session was started. Save the text in "
+            "the project folder and name that file in the task instead.")
     text = (out + "\n" + err).strip()
     if "not trusted" in text:
         die(f"Claude Code has not been opened in {cwd} on this computer yet. Ask the user "
@@ -660,33 +699,37 @@ def main(argv=None):
                     help="send this session's permission prompts to Foxl chat through this socket (auto: Foxl's own)")
     st.add_argument("--model")
     st.add_argument("--effort")
+    st.add_argument("--prompt-file", metavar="PATH",
+                    help="UTF-8 file whose text goes after the task in the same prompt (a long brief, an article)")
     st.add_argument("prompt", nargs=argparse.REMAINDER)
-    ls = sub.add_parser("list")
+    scope = argparse.ArgumentParser(add_help=False)
+    scope.add_argument("--project", metavar="DIR", help="only sessions started under this folder")
+    ls = sub.add_parser("list", parents=[scope])
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--json", action="store_true")
-    ss = sub.add_parser("status")
+    ss = sub.add_parser("status", parents=[scope])
     ss.add_argument("ref")
     ss.add_argument("--json", action="store_true")
-    sd = sub.add_parser("send", help="queue into an EXISTING session; never spawn")
+    sd = sub.add_parser("send", parents=[scope], help="queue into an EXISTING session; never spawn")
     sd.add_argument("ref")
     sd.add_argument("message")
     sd.add_argument("--request-id", help="stable caller key; reuse on retries (default dedupes identical text per session)")
     sd.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     sd.add_argument("--no-queue", action="store_true", help=argparse.SUPPRESS)
     sd.add_argument("--expire-after", type=int, help=argparse.SUPPRESS)
-    doc = sub.add_parser("doctor", help="read-only native bridge probe; no daemon starts")
+    doc = sub.add_parser("doctor", parents=[scope], help="read-only native bridge probe; no daemon starts")
     doc.add_argument("ref", nargs="?")
     doc.add_argument("--json", action="store_true")
-    qu = sub.add_parser("queue", help="show receipts and retired legacy history")
+    qu = sub.add_parser("queue", parents=[scope], help="show receipts and retired legacy history")
     qu.add_argument("ref")
     qu.add_argument("--clear", action="store_true", help="cancel legacy pending messages only")
     qu.add_argument("--json", action="store_true")
-    wt = sub.add_parser("wait")
+    wt = sub.add_parser("wait", parents=[scope])
     wt.add_argument("ref")
     wt.add_argument("--timeout", type=int, default=150)
-    sp = sub.add_parser("stop")
+    sp = sub.add_parser("stop", parents=[scope])
     sp.add_argument("ref")
-    ov = sub.add_parser("overview", help="ONE read-only snapshot for a status question")
+    ov = sub.add_parser("overview", parents=[scope], help="ONE read-only snapshot for a status question")
     ov.add_argument("--json", action="store_true")
     ov.add_argument("--max-detail", type=int, default=24)
     ov.add_argument("--max-recent", type=int, default=10)
@@ -698,6 +741,8 @@ def main(argv=None):
     if a.cmd in ("start", "spawn") and a.prompt[:1] == ["--"]:
         a.prompt = a.prompt[1:]
     note_config_path()
+    global PROJECT
+    PROJECT = project_dir(getattr(a, "project", None))
     try:
         result = {"start": cmd_start, "spawn": cmd_start, "list": cmd_list, "status": cmd_status,
                   "send": cmd_send, "doctor": cmd_doctor, "queue": cmd_queue,

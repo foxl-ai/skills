@@ -35,6 +35,9 @@ installation to one rule: a new session starts. Only another user's endpoint is 
 It also covers the scope of `DISABLE_AUTOUPDATER`, model/effort
 pass-through, config-directory agreement and interactive roster rows. It does not
 exercise a real update or prove a real new worker's version or model.
+`test_fast_path.py` covers `--prompt-file` (one prompt, no shell, never read as an
+option, nothing started for a file that is not text) and `--project` (every roster read
+is scoped, `overview` run as a script included).
 
 Transport tests still exercise real private Unix sockets, kernel peer/image lookup,
 process UID/start times and safe file checks. Since the test supervisor is Python,
