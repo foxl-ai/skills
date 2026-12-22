@@ -78,15 +78,14 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def require_absolute_config():
-    """A relative or `~` CLAUDE_CONFIG_DIR means one directory here and another in the CLI.
+CONFIG_NOT_ABSOLUTE = ("CLAUDE_CONFIG_DIR is not an absolute path. The Claude CLI takes `~` literally and resolves a relative "
+                       "path against its own working directory, so this helper and the CLI may use different directories.")
 
-    The CLI takes the value literally and resolves it against its own working
-    directory, which `start` changes. Refuse instead of guessing which was meant.
-    """
+
+def note_config_path():
+    """Say on stderr, never refuse, that a `~` or relative CLAUDE_CONFIG_DIR can mean two directories."""
     if not os.path.isabs(CONFIG):
-        die("CLAUDE_CONFIG_DIR must be an absolute path (no `~` or relative path), so that this helper "
-            "and the Claude CLI use the same directory. Nothing was started or changed.", 2)
+        print(CONFIG_NOT_ABSOLUTE, file=sys.stderr)
 
 
 def run(args, cwd=None, timeout=60, *, optional=False, hold_updates=True):
@@ -329,16 +328,15 @@ def older_build(version, other):
     return all(pair) and tuple(map(int, pair[0].groups())) < tuple(map(int, pair[1].groups()))
 
 
-# A ping that ended without a version. None of these says the endpoint is unsafe, and the official
-# `claude --bg` command does not depend on this helper's ping, so the start goes on, unverified.
-# Any other refusal (an unsafe or foreign endpoint: EPATH, EPEER) still stops it.
-PING_UNVERIFIED = {
+# Why a ping gave no version to compare. Any other reason is `unverified`.
+UNVERIFIED = {
     "ENODAEMON": "unverified-no-supervisor",
     "EPLATFORM": "unverified-platform",
     "ETRANSPORT": "unverified-no-answer",  # Busy, starting, or slower than the timeout.
     "ECHANGED": "unverified-no-answer",    # Replaced during the ping, as an update does.
     "ERESPONSE": "unverified-protocol",
     "EPROTO": "unverified-protocol",       # A future control protocol, for example.
+    "EPATH": "unverified-permissions",     # This user's own files, with other permissions than expected.
 }
 
 
@@ -362,35 +360,39 @@ def config_path_checkable():
 def start_version_check():
     """Compare the configured CLI with the running supervisor before creating a session.
 
-    Read only: one ping. Never starts, restarts or updates anything to force agreement.
-    A CLI newer than the supervisor is the normal state right after an update, so it
-    starts and says so. A CLI older than the supervisor is a stale second installation
-    and is refused. Where nothing can be compared the result says `unverified-*`, never
-    a match, and the start goes on: a slow or newer supervisor must not block new work.
-    It is a preflight: an update can still land in between.
+    THIS REPORTS; IT DOES NOT DECIDE. `claude --bg` starts sessions without this check, so
+    nothing about the person's own installation (an old CLI, a slow, newer or replaced
+    supervisor, loose permissions, an unusual config directory) may stop a start here.
+    Only an endpoint that belongs to another user does. Read only: one ping, no key read,
+    nothing started, restarted or updated. It is a preflight: an update can still land in between.
     """
     cli, daemon, warning = cli_version(), None, None
     if os.name == "posix" and not config_path_checkable():
         alignment = "unverified-config-path"
+        if not os.path.isabs(CONFIG):
+            warning = CONFIG_NOT_ABSOLUTE
     else:
+        bridge = None
         try:
-            daemon = NativeReply(CONFIG, cli).supervisor_version()
+            bridge = NativeReply(CONFIG, cli)
+            daemon = bridge.supervisor_version()
             alignment = "preflight-match"
         except BridgeError as exc:
-            alignment = PING_UNVERIFIED.get(exc.code)
-            if alignment is None:
-                raise
+            if exc.foreign or (exc.code == "EPATH" and bridge is not None and bridge.foreign_endpoint()):
+                raise BridgeError("EFOREIGN", "Another user owns or serves the socket of Claude Code's background service "
+                                  "for this account. No session was started. Report it; do not change its ownership.") from None
+            alignment = UNVERIFIED.get(exc.code, "unverified")
     if daemon is not None and cli is None:
         alignment = "unverified-cli-version"
     elif daemon is not None and daemon not in (cli, core_version(cli)):
-        if older_build(cli, daemon):
-            raise BridgeError("EVERSION", "The `claude` this helper runs is %s, older than the running background service "
-                              "%s. No session was started. Usually two copies of Claude Code are installed: update this one "
-                              "with `claude update`, or set CLAUDE_BIN to the newer one. Running sessions are not affected; "
-                              "do not stop them." % (cli, daemon))
         alignment = "different-build"
-        warning = ("Claude Code %s started this session while its background service still runs %s. This is normal after "
-                   "an update; the service moves to the new build by itself." % (cli, daemon))
+        if older_build(cli, daemon):
+            warning = ("The session was started with Claude Code %s, older than its running background service %s. Usually two "
+                       "copies of Claude Code are installed: update this one with `claude update`, or set CLAUDE_BIN to the "
+                       "newer one." % (cli, daemon))
+        else:
+            warning = ("Claude Code %s started this session while its background service still runs %s. This is normal after "
+                       "an update; the service moves to the new build by itself." % (cli, daemon))
     check = {"cli_version": cli, "daemon_version": daemon, "alignment": alignment}
     return dict(check, warning=warning) if warning else check
 
@@ -695,7 +697,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.cmd in ("start", "spawn") and a.prompt[:1] == ["--"]:
         a.prompt = a.prompt[1:]
-    require_absolute_config()
+    note_config_path()
     try:
         result = {"start": cmd_start, "spawn": cmd_start, "list": cmd_list, "status": cmd_status,
                   "send": cmd_send, "doctor": cmd_doctor, "queue": cmd_queue,

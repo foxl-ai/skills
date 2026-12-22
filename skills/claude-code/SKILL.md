@@ -24,8 +24,9 @@ existing trust confirmation. Do not bypass trust or permission prompts.
 
 **Same config directory.** The helper reads `CLAUDE_CONFIG_DIR` (default `~/.claude`)
 and the CLI it runs inherits the same value. Each directory has its own supervisor
-and sessions. Set an absolute, canonical path; `~` or a relative path is refused,
-because the CLI takes it literally. Most people never set it: leave it unset then. If
+and sessions. Most people never set it: leave it unset then. Use an absolute path:
+the CLI takes `~` literally and resolves a relative path from its own folder, so the
+two may look at different directories (the helper says so on stderr and goes on). If
 `CLAUDE_BIN` is a launcher that selects its own directory, export `CLAUDE_CONFIG_DIR`
 with that directory too, or the helper looks at another one.
 
@@ -73,22 +74,23 @@ and runs only after the person's answer. Without it the session runs as before
 ## Version check before a new session
 
 Right before `spawn`, the helper compares the configured CLI with the running
-supervisor, Claude Code's background service (one read-only ping). Read
-`version_check` in the result; mention it to the person only when it needs action:
+supervisor, Claude Code's background service (one read-only ping). **It only reports.**
+An old CLI, a slow or updating supervisor, unusual permissions or an unusual config
+directory never stop a start. Read `version_check` in the result:
 
 - `preflight-match`: same build. A fourth number (`2.1.353.2055`) is a launcher's own
   build number and is not compared with a three-part version.
-- `different-build`: the CLI is newer than the supervisor, or they cannot be ordered.
-  Normal after an update. The session was started; `warning` has one line about it.
-- `unverified-...` (no supervisor, no answer in time, an unknown protocol, a linked or
-  group-writable config directory, an unreadable CLI version, or Windows): nothing could
-  be compared. The session was started. Never call it a match, and do not start it again.
-- Refused with `EVERSION`: the CLI is older than the supervisor, usually because two
-  copies are installed. No session was started. Report both versions and let the person
-  run `claude update` or choose the newer copy. Never restart the supervisor, stop
-  sessions or switch binaries yourself to force a match.
-- Refused with `EPATH` or `EPEER`: the supervisor's socket is not safely this user's own.
-  No session was started. Report it; do not change permissions or ownership to get past it.
+- `different-build`: started on another build than the supervisor's. A newer CLI is
+  normal after an update and needs nothing. For an older CLI, `warning` says to run
+  `claude update` or choose the newer copy: pass that on once.
+- `unverified...`: nothing could be compared, for example with no supervisor, no answer
+  in time, an unknown protocol or loose permissions. Never call it a match.
+- Refused with `EFOREIGN`, the only refusal: another user of this computer owns or
+  serves the supervisor's socket. No session was started. Report it and change nothing.
+
+In every other case the session was started: do not start it again. Pass a `warning`
+on in one line. Never restart the supervisor, stop sessions, change permissions or
+switch binaries yourself because of this check.
 
 It is a preflight, not proof of the new worker's build: an update can land in
 between. Once the session is live, `doctor ID --json` shows its actual version.

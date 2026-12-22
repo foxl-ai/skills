@@ -356,7 +356,7 @@ def main(argv=None):
     ov.add_argument("--detail-timeout", type=float, default=20.0)
     ov.add_argument("--no-pr", action="store_true", help="skip the per-session `gh pr view` (network)")
     a = p.parse_args(argv)
-    cs.require_absolute_config()
+    cs.note_config_path()
     cmd_overview(a)
 
 

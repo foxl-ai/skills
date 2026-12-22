@@ -107,7 +107,7 @@ def main(argv=None):
     rd.add_argument("--after", type=int, default=0)
     rd.add_argument("--json", action="store_true")
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
-    cc_sessions.require_absolute_config()
+    cc_sessions.note_config_path()
     return {"read": cmd_read}[a.cmd](a)
 
 

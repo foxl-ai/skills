@@ -4,6 +4,8 @@ import io
 import json
 import os
 import socket
+import struct
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -34,6 +36,7 @@ class Case(IsolatedCase):
 
     def assert_refused(self, code, result, error):
         self.assertEqual((code, result["error_code"], result["accepted"]), (4, error, False))
+        self.assertNotIn("manual", result)  # That advice is about replies.
         self.assertEqual(self.spawns(), [])
         self.assertEqual(self.reply_count(), 0)
 
@@ -71,16 +74,15 @@ class SpawnAlignment(Case):
                 self.assertIn(supervisor, result["version_check"]["warning"])
                 self.assertEqual(len(self.spawns()), before + 1)
 
-    def test_an_older_second_installation_is_refused_with_the_fix(self):
-        for label, supervisor in (("2.1.293 (Claude Code)", "2.1.354"),
+    def test_an_older_second_installation_starts_and_names_the_fix(self):
+        for label, supervisor in (("2.1.293 (Claude Code)", "2.1.353"),
                                   ("claude 2.1.353.2055 (ASBX Claude Code)", "2.1.354")):
             with self.subTest(label=label, supervisor=supervisor):
                 self.set_version(label)
                 self.server.version = supervisor
                 code, result = self.start()
-                self.assert_refused(code, result, "EVERSION")
-                self.assertIn("claude update", result["note"])
-                self.assertNotIn("manual", result)  # That advice is about replies.
+                self.assertEqual((code, result["version_check"]["alignment"]), (0, "different-build"))
+                self.assertIn("claude update", result["version_check"]["warning"])
 
     def test_an_unreadable_cli_version_starts_unverified(self):
         self.set_version("not-a-version")
@@ -101,17 +103,6 @@ class SpawnAlignment(Case):
     def test_an_absent_endpoint_is_found_by_the_real_probe(self):
         self.server.path.unlink()
         self.assertEqual(self.start()[1]["version_check"]["alignment"], "unverified-no-supervisor")
-
-    def test_an_unsafe_or_foreign_supervisor_is_refused(self):
-        self.set_version("2.1.308 (Claude Code)")
-        with patch.object(native, "peer_identity", side_effect=native.BridgeError("EPEER", "wrong peer")):
-            self.assert_refused(*self.start(), "EPEER")
-        self.server.path.chmod(0o777)
-        self.assert_refused(*self.start(), "EPATH")
-        self.server.path.chmod(0o700)
-        self.server.directory.chmod(0o755)
-        self.assert_refused(*self.start(), "EPATH")
-        self.server.directory.chmod(0o700)
 
     def assert_started_unverified(self, alignment):
         before = len(self.spawns())
@@ -149,10 +140,6 @@ class SpawnAlignment(Case):
         self.server.version, self.server.proto = "2.1.308", 2
         self.assertEqual(self.call("send", SID, TEXT)[1]["error_code"], "EPROTO")  # The send gate is unchanged.
 
-    def test_a_refusal_this_helper_does_not_know_still_stops_the_start(self):
-        with patch.object(native.NativeReply, "supervisor_version", side_effect=native.BridgeError("ENEW", "x")):
-            self.assert_refused(*self.start(), "ENEW")
-
     def test_preflight_needs_neither_the_queue_format_nor_the_control_key(self):
         """A build that cannot take a queued reply (2.1.293) can still start sessions."""
         self.set_version("2.1.293 (Claude Code)")
@@ -183,6 +170,112 @@ class SpawnAlignment(Case):
             self.assertEqual(self.update_switch(), {"--help": {"1"}, "--version": {"1"}, "--bg": {"0"}})
 
 
+def owned_by_another_user(path):
+    """os.lstat that reports `path` as another user's. Only root could make a real one."""
+    real = os.lstat
+
+    def lstat(target, *args, **kwargs):
+        st = real(target, *args, **kwargs)
+        if str(target) != str(path):
+            return st
+        return os.stat_result([*st[:4], os.getuid() + 1, *st[5:10]])
+    return patch.object(native.os, "lstat", lstat)
+
+
+class OwnInstallation(Case):
+    """THE RULE: whatever state the person's OWN Claude Code is in, a new session starts.
+
+    A state that stops ordinary work belongs in this table, not in a new refusal.
+    """
+    def states(self):
+        socket_dir, user_dir = self.server.directory, self.server.directory.parent
+        daemon = self.config / "daemon"
+        chmod = lambda path, mode: (lambda: path.chmod(mode))
+        yield "as installed", lambda: None, "preflight-match"
+        yield "older CLI", lambda: self.set_version("2.1.293 (Claude Code)"), "different-build"
+        yield "newer CLI", lambda: self.set_version("2.1.400 (Claude Code)"), "different-build"
+        yield "unreadable CLI version", lambda: self.set_version("unknown"), "unverified-cli-version"
+        for mode in (0o775, 0o777):
+            yield "socket %o, a umask of 002 or 000" % mode, chmod(self.server.path, mode), "unverified-permissions"
+        for mode in (0o755, 0o775):
+            yield "socket directory %o" % mode, chmod(socket_dir, mode), "unverified-permissions"
+            yield "user socket directory %o" % mode, chmod(user_dir, mode), "unverified-permissions"
+            yield "daemon directory %o" % mode, chmod(daemon, mode), "unverified-permissions"
+        yield "config directory 755", chmod(self.config, 0o755), "preflight-match"
+        yield "config directory 775", chmod(self.config, 0o775), "unverified-config-path"
+        yield "control key 644", chmod(self.key, 0o644), "preflight-match"
+        yield "no control key", self.key.unlink, "preflight-match"
+        yield "no daemon directory", lambda: daemon.rename(self.config / "moved"), "unverified-no-supervisor"
+        yield "a file where the socket was", self.replace_socket_by_a_file, "unverified-permissions"
+        yield "no socket", self.server.path.unlink, "unverified-no-supervisor"
+
+    def replace_socket_by_a_file(self):
+        self.server.path.unlink()
+        self.server.path.write_text("")
+
+    def test_every_state_of_the_persons_own_installation_starts_a_session(self):
+        names = [name for name, _, _ in self.states()]
+        for name in names:
+            self.tearDown()  # Each state gets its own fixture, supervisor and socket.
+            self.setUp()
+            _, change, alignment = next(state for state in self.states() if state[0] == name)
+            self.set_version("2.1.308 (Claude Code)")
+            with self.subTest(state=name):
+                change()
+                code, result = self.start()
+                self.assertEqual((code, result.get("created_new")), (0, True), result)
+                self.assertEqual(result["version_check"]["alignment"], alignment)
+                self.assertEqual(len(self.spawns()), 1)
+            for path, mode in ((self.config, 0o700), (self.server.directory.parent, 0o700), (self.server.directory, 0o700)):
+                path.chmod(mode)
+
+    def test_every_error_the_check_can_meet_starts_a_session_unless_another_user_is_shown(self):
+        codes = ("EPATH", "EPEER", "EPLATFORM", "ENODAEMON", "ETRANSPORT", "ECHANGED", "ERESPONSE", "EPROTO", "EFUTURE")
+        for code_name in codes:
+            with self.subTest(code=code_name), patch.object(
+                    native.NativeReply, "supervisor_version", side_effect=native.BridgeError(code_name, "x")):
+                code, result = self.start()
+                self.assertEqual((code, result.get("created_new")), (0, True), result)
+                self.assertTrue(result["version_check"]["alignment"].startswith("unverified"))
+        self.assertEqual(len(self.spawns()), len(codes))
+
+    def test_another_users_endpoint_is_the_only_refusal(self):
+        self.set_version("2.1.308 (Claude Code)")
+        for path in (self.server.path, self.server.directory, self.server.directory.parent):
+            with self.subTest(owner_of=path.name), owned_by_another_user(path):
+                self.assert_refused(*self.start(), "EFOREIGN")
+        with patch.object(native, "peer_identity", side_effect=native.BridgeError("EPEER", "x", foreign=True)):
+            self.assert_refused(*self.start(), "EFOREIGN")
+
+    def test_a_peer_of_another_user_is_told_from_one_that_cannot_be_read(self):
+        class Peer:
+            def __init__(self, uid, version=0):
+                self.uid, self.version = uid, version
+
+            def getsockopt(self, level, option, size):
+                if sys.platform == "darwin":
+                    return struct.pack("=i", 4242) if size == 4 else struct.pack("=II", self.version, self.uid) + bytes(68)
+                return struct.pack("=3i", 4242, self.uid, 0)
+        self.assertEqual(native.peer_identity(Peer(os.getuid())), (os.getuid(), 4242))
+        with self.assertRaises(native.BridgeError) as other:
+            native.peer_identity(Peer(os.getuid() + 1))
+        self.assertEqual((other.exception.code, other.exception.foreign), ("EPEER", True))
+        if sys.platform == "darwin":
+            with self.assertRaises(native.BridgeError) as unknown:
+                native.peer_identity(Peer(os.getuid(), version=9))
+            self.assertEqual((unknown.exception.code, unknown.exception.foreign), ("EPEER", False))
+
+    def test_a_reply_is_still_refused_on_the_same_loose_permissions(self):
+        for path, mode, usual in ((self.server.path, 0o775, 0o700), (self.server.directory, 0o755, 0o700),
+                                  (self.config / "daemon", 0o755, 0o700), (self.config, 0o775, 0o700)):
+            with self.subTest(path=path.name):
+                path.chmod(mode)
+                code, result = self.call("send", SID, TEXT)
+                self.assertEqual((code, result["error_code"]), (4, "EPATH"))
+                path.chmod(usual)
+        self.assertEqual(self.reply_count(), 0)
+
+
 class ModelOptions(Case):
     def test_model_and_effort_pass_through_and_are_never_defaulted(self):
         self.set_version("2.1.308 (Claude Code)")
@@ -197,18 +290,27 @@ class ModelOptions(Case):
 
 
 class ConfigDirectory(Case):
-    def test_relative_or_tilde_directory_is_refused_before_any_cli_call(self):
+    def test_a_relative_or_tilde_directory_starts_and_says_what_it_can_mean(self):
         for value in ("~/.claude-work", "claude-work"):
-            for main, args in ((helper.main, ["list"]), (helper.main, ["doctor"]),
-                               (helper.main, ["spawn", "--cwd", str(self.root), "--", TEXT]),
-                               (cc_overview.main, ["overview"]), (cc_participant.main, ["read", SID])):
-                err = io.StringIO()
-                with self.subTest(value=value, args=args), patch.object(helper, "CONFIG", value), \
-                        redirect_stderr(err), self.assertRaises(SystemExit) as stop:
-                    main(args)
-                self.assertEqual(stop.exception.code, 2)
-                self.assertIn("absolute", err.getvalue())
-        self.assertEqual(self.cli_calls(), [])
+            err = io.StringIO()
+            with self.subTest(value=value), patch.object(helper, "CONFIG", value), redirect_stderr(err):
+                code, result = self.start()
+                self.assertEqual((code, result["version_check"]["alignment"]), (0, "unverified-config-path"))
+                self.assertIn("CLAUDE_CONFIG_DIR", result["version_check"]["warning"])
+                self.assertIn("CLAUDE_CONFIG_DIR", err.getvalue())
+        self.assertEqual(self.server.calls, [])
+
+    def test_reading_commands_work_with_such_a_directory_and_keep_stdout_clean(self):
+        for value in ("~/.claude-work", "claude-work"):
+            with self.subTest(value=value), patch.object(helper, "CONFIG", value), redirect_stderr(io.StringIO()) as err:
+                code, rows = self.call("list", "--all", "--json")
+                self.assertEqual((code, [r["id"] for r in rows]), (0, [SID]))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    cc_participant.main(["read", SID, "--json"])
+                    cc_overview.main(["overview", "--json", "--no-pr"])
+                self.assertEqual([json.loads(line)["schema"] for line in out.getvalue().splitlines()[1:]], ["cc-overview/1"])
+                self.assertEqual(err.getvalue().count("CLAUDE_CONFIG_DIR is not"), 3)
 
     def test_a_linked_directory_starts_unverified_without_probing_another_endpoint(self):
         link = self.root / "linked-config"
