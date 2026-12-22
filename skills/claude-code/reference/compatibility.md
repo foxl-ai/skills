@@ -63,9 +63,14 @@ Further rules:
   key (nothing is authenticated), so a build that cannot take a reply can still spawn.
 - Versions must be equal, or equal once a four-number wrapper label drops its last
   number. Suffixes are never dropped. There is no list of accepted builds.
-- No supervisor, no POSIX peer check, or a non-canonical config path is reported as
-  `unverified-*` and does not block the official `--bg` command. An unsafe or
-  foreign endpoint, or a malformed ping, is refused.
+- A ping without a usable answer is reported as `unverified-*` and does not block the
+  official `--bg` command: no supervisor, no POSIX peer check, no answer within the
+  timeout, a supervisor replaced during the ping, an oversized or malformed answer, or
+  another control protocol. Until later on 2026-12-22 a slow or unknown answer refused
+  the spawn, so a busy computer or a future protocol would have blocked all new work.
+- A config directory that is linked, or that a group or others may write, is not pinged
+  (`unverified-config-path`). `send` still refuses such a directory.
+- An unsafe or foreign socket, socket directory or peer is refused (`EPATH`, `EPEER`).
 - A match does not lock anything. Another client may update between check and start.
 
 ## Why not an exact build list

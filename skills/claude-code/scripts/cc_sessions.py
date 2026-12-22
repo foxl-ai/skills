@@ -20,9 +20,10 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from cc_native_reply import (AGENTS_UI, BridgeError, NativeReply, MANUAL, MAX_REPLY, SHORT_ID, SESSION_ID,
-                             VERSION_TOKEN)
+                             VERSION_TOKEN, safe_ancestors)
 from cc_outbox import Outbox, atomic_save
 
 CLAUDE = os.environ.get("CLAUDE_BIN", "claude")
@@ -328,6 +329,36 @@ def older_build(version, other):
     return all(pair) and tuple(map(int, pair[0].groups())) < tuple(map(int, pair[1].groups()))
 
 
+# A ping that ended without a version. None of these says the endpoint is unsafe, and the official
+# `claude --bg` command does not depend on this helper's ping, so the start goes on, unverified.
+# Any other refusal (an unsafe or foreign endpoint: EPATH, EPEER) still stops it.
+PING_UNVERIFIED = {
+    "ENODAEMON": "unverified-no-supervisor",
+    "EPLATFORM": "unverified-platform",
+    "ETRANSPORT": "unverified-no-answer",  # Busy, starting, or slower than the timeout.
+    "ECHANGED": "unverified-no-answer",    # Replaced during the ping, as an update does.
+    "ERESPONSE": "unverified-protocol",
+    "EPROTO": "unverified-protocol",       # A future control protocol, for example.
+}
+
+
+def config_path_checkable():
+    """Whether the supervisor endpoint for this config directory is known and its path is trusted.
+
+    A linked directory, or one a group may write (a umask of 002, some WSL homes), is
+    common and not an error for Claude Code itself. It is only not used for a ping.
+    """
+    if os.path.realpath(CONFIG) != CONFIG:
+        return False
+    try:
+        safe_ancestors(Path(CONFIG))
+    except BridgeError:
+        return False
+    except OSError:
+        pass  # Not there yet: the ping reports that no supervisor is reachable.
+    return True
+
+
 def start_version_check():
     """Compare the configured CLI with the running supervisor before creating a session.
 
@@ -335,17 +366,18 @@ def start_version_check():
     A CLI newer than the supervisor is the normal state right after an update, so it
     starts and says so. A CLI older than the supervisor is a stale second installation
     and is refused. Where nothing can be compared the result says `unverified-*`, never
-    a match. It is a preflight: an update can still land in between.
+    a match, and the start goes on: a slow or newer supervisor must not block new work.
+    It is a preflight: an update can still land in between.
     """
     cli, daemon, warning = cli_version(), None, None
-    if os.path.realpath(CONFIG) != CONFIG:
-        alignment = "unverified-config-path"  # The supervisor endpoint is only known for a canonical path.
+    if os.name == "posix" and not config_path_checkable():
+        alignment = "unverified-config-path"
     else:
         try:
             daemon = NativeReply(CONFIG, cli).supervisor_version()
             alignment = "preflight-match"
         except BridgeError as exc:
-            alignment = {"ENODAEMON": "unverified-no-supervisor", "EPLATFORM": "unverified-platform"}.get(exc.code)
+            alignment = PING_UNVERIFIED.get(exc.code)
             if alignment is None:
                 raise
     if daemon is not None and cli is None:
