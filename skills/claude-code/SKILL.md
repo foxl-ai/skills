@@ -8,49 +8,81 @@ tags: coding, agents, claude-code, background, remote
 
 # Claude Code sessions
 
-Use one helper, where `<skill-dir>` is this skill's directory:
+One helper does everything, where `<skill-dir>` is this skill's directory:
+`python3 <skill-dir>/scripts/cc_sessions.py COMMAND ...` (Python 3.8+). It runs `claude`
+from `PATH` with the person's own login and settings; `CLAUDE_BIN` names another
+executable, for example a launcher a company provides.
+
+## New session: one call, a few seconds
+
+For any new, independent task ("have Claude do X", "new session"), follow this section
+only. Read nothing else first.
+
+1. **Folder.** The repo the person names, or the one this chat is about. Ask one short
+   question only when two fit equally.
+2. **Brief.** 3 to 8 sentences in the person's language: the goal in their words, the
+   context they gave (a link, a screenshot's path, a PR number), the limits they stated,
+   and what to do with the result (commit, push, PR) exactly as they allowed it. Leave
+   investigation, design and testing to Claude Code. End with
+   `When you finish, end with "result:", "needs input:", or "failed:" and a short outcome.`
+3. **Long text.** To hand over a whole article or a long brief, save it once as a UTF-8
+   file and add `--prompt-file PATH`. Its text goes after the brief in the same prompt.
+4. **Spawn, in one command:**
 
 ```bash
-python3 <skill-dir>/scripts/cc_sessions.py <command> ...
+python3 <skill-dir>/scripts/cc_sessions.py spawn --cwd DIR --name "short task name" -- "BRIEF"
+# with a long text:  ... --name "short task name" --prompt-file /path/article.md -- "BRIEF"
 ```
 
-Python 3.8+. A normal Claude Code install needs no setup: the helper runs `claude`
-from `PATH` with the person's own login and settings. `CLAUDE_BIN` selects another
-executable, for example a launcher a company provides; use it exactly as configured.
-Never auto-discover another installation, look inside a launcher, or change the
-user's binary, config, provider, auth, or running daemon to make a command work.
-New sessions use supported `--bg` (Claude Code 2.1.284+), with the project's
-existing trust confirmation. Do not bypass trust or permission prompts.
+5. **Report** the `id` and `branch` from its JSON in two or three sentences, plus
+   `version_check.warning` in one line if there is one. Then stop. `created_new: true`
+   with an id is the confirmation.
 
-**Same config directory.** The helper reads `CLAUDE_CONFIG_DIR` (default `~/.claude`)
-and the CLI it runs inherits the same value. Each directory has its own supervisor
-and sessions. Most people never set it: leave it unset then. Use an absolute path:
-the CLI takes `~` literally and resolves a relative path from its own folder, so the
-two may look at different directories (the helper says so on stderr and goes on). If
-`CLAUDE_BIN` is a launcher that selects its own directory, export `CLAUDE_CONFIG_DIR`
-with that directory too, or the helper looks at another one.
+Add no other option unless the person asks: `--mode auto|acceptEdits|plan|default`,
+`--model`, `--effort`, `--worktree NAME`, `--no-worktree`, `--foxl-hook auto`. In a git
+repo the session gets its own worktree and branch. The default mode is `bypass`
+(`--dangerously-skip-permissions`): it runs unattended with the person's file and network
+access. Say so once, and use a stricter mode when they want one.
 
-## Commands
+**Each of these only turns seconds into minutes, so do not do them:** read the repo's
+instructions, settings, CI or docs; check whether local `main` is behind; search past
+chats the person did not point at; fetch a page twice; run `doctor`, `status` or `logs`
+or read transcripts after the spawn; wait. For about a minute after a spawn, `doctor ID`
+can answer `ETARGET` until the worker registers. That is normal: never start a second
+session because of it. If the spawn itself fails, report its message. `not trusted` means
+the person has to open Claude Code in that folder once.
 
-| Command | Meaning |
+## Follow-up to an existing session
+
+"Tell that session to also...", or an answer to its question: use `send`, even while it
+is busy. Never a new spawn.
+
+```bash
+python3 <skill-dir>/scripts/cc_sessions.py send EXACT_ID "MESSAGE" --request-id STABLE_KEY
+```
+
+Use the exact 8-character id. Reuse the same `--request-id` when you retry, and never
+take a new one to get past `unknown`. Report `accepted: true, queued: true` as "queued in
+the existing session" (`next-turn-queue`) or "accepted via the agents UI reply route"
+(`agents-ui-reply`). Neither means Claude has read it. A version difference is reported,
+not refused. On a refusal (an `E...` code, exit 4) or `unknown` (exit 5), read
+`reference/send-details.md` once and follow it. Never stop, resume, fork or respawn to
+force delivery. By hand: `claude agents`, select the session, press Space, reply there.
+
+## Status and stop
+
+| Ask | Command |
 |---|---|
-| `spawn --cwd DIR [--name N] -- TASK` | Create a **new** background session. `start` is an alias. Default: an isolated worktree/branch in git projects. |
-| `send ID\|NAME MESSAGE [--request-id KEY]` | Queue a follow-up into the **same existing native session**, working or idle. Never stop, resume, fork or create a replacement. |
-| `doctor [ID\|NAME] --json` | Read-only protocol and ownership probe. With a target, validate its exact identity and report versions, `skew`, the send `route` and `warnings`. Never starts a daemon. |
-| `list [--all] [--json]` | Show sessions, blocked first. Include finished sessions with `--all`. |
-| `overview [--json]` | ONE read-only snapshot: counts by state, details for working, blocked and still-running sessions (last steps, branch, PR, receipts), what finished in the last day (newest first). Use it for "how are my sessions doing". |
-| `status ID\|NAME [--json]` | Read progress, recent tools, last message, branch/commits/PR and send receipts. |
-| `queue ID\|NAME [--json]` | Read send receipts and retired legacy queue history. Not the native queue depth. |
-| `queue ID\|NAME --clear` | Cancel **legacy pending** messages only. Cannot recall native accepted replies. |
-| `wait ID\|NAME [--timeout S]` | Wait for current work (default 150 seconds). Not proof a particular reply was consumed. |
-| `stop ID\|NAME` | Stop through the normal CLI, cancel legacy pending work first, never resume automatically. |
+| How are my sessions? | `overview --json`, once. Counts, then one row per blocked or working session by task name (what it does, branch or PR), then what finished. |
+| One session | `status ID --json` |
+| Stop it | `stop ID`. The normal CLI stop; it never resumes. |
+| Wait, only when asked | `wait ID --timeout 150` |
 
-Prefer the exact 8-character native ID. A unique name or full session UUID may
-resolve to it, but ambiguous names are refused. Legacy copy IDs are never
-silently redirected. Inspect history, confirm the current ID, then use that ID.
-
-Spawn options: `--mode bypass|auto|acceptEdits|plan|default`, `--model`, `--effort`,
-`--worktree NAME`, `--no-worktree`, `--foxl-hook auto`. Existing defaults are unchanged.
+`list [--all]`, `queue ID` (send receipts) and `doctor [ID] --json` (read-only probe)
+exist too. Each command except `spawn` takes `--project DIR` to look only at sessions
+started under that folder. Prefer the exact id: an ambiguous name is refused. A `claude`
+open in a terminal has no id to send to or stop; `overview` counts those as
+`roster.interactive_not_listed`.
 
 ## In a Foxl chat
 
@@ -68,159 +100,16 @@ results, the session's instruction files or its job state.
 
 When the person wants to approve a new session's steps from Foxl, spawn it with
 `--foxl-hook auto`: each permission prompt then shows as Allow and Deny in Foxl,
-and runs only after the person's answer. Without it the session runs as before
-(bypass by default). `--foxl-hook` never runs with `--mode bypass`.
+and runs only after the person's answer. It never runs with `--mode bypass`.
 
-## Version check before a new session
+## Safety
 
-Right before `spawn`, the helper compares the configured CLI with the running
-supervisor, Claude Code's background service (one read-only ping). **It only reports.**
-An old CLI, a slow or updating supervisor, unusual permissions or an unusual config
-directory never stop a start. Read `version_check` in the result:
+Start work only in a confirmed folder. Keep secrets out of briefs and replies. Worktrees
+isolate edits, not permissions. Never bypass a trust prompt; edit Claude's registry,
+queues, locks or auth files; change the person's binary, config, provider or auth; or
+restart the shared supervisor. Never stop, resume or recreate a session to align
+versions. Delete a session or worktree only when the person says so.
 
-- `preflight-match`: same build. A fourth number (`2.1.353.2055`) is a launcher's own
-  build number and is not compared with a three-part version.
-- `different-build`: started on another build than the supervisor's. A newer CLI is
-  normal after an update and needs nothing. For an older CLI, `warning` says to run
-  `claude update` or choose the newer copy: pass that on once.
-- `unverified...`: nothing could be compared, for example with no supervisor, no answer
-  in time, an unknown protocol or loose permissions. Never call it a match.
-- Refused with `EFOREIGN`, the only refusal: another user of this computer owns or
-  serves the supervisor's socket. No session was started. Report it and change nothing.
-
-In every other case the session was started: do not start it again. Pass a `warning`
-on in one line. Never restart the supervisor, stop sessions, change permissions or
-switch binaries yourself because of this check.
-
-It is a preflight, not proof of the new worker's build: an update can land in
-between. Once the session is live, `doctor ID --json` shows its actual version.
-`config_dir_confirmed: false` means the new session was not seen in the helper's
-config directory. Check the directory setting above; do not start it again.
-
-The helper's own CLI calls get `DISABLE_AUTOUPDATER=1`, except a `--bg` call with no
-known supervisor, which could pass it on to the one it starts. No setting is changed,
-and updates by other Claude processes still happen. Existing sessions on an older
-build are left alone and still take replies (see below).
-
-## Model and effort
-
-`--model` and `--effort` are passed on unchanged; without them the session uses the
-person's own settings. Do not add either unless the person asks.
-
-- Opus 5.6 and Sonnet 5.6 start at `medium` effort, and a level saved for 5.5 does not
-  carry over. Pass `--effort xhigh` when it is wanted. `CLAUDE_CODE_EFFORT_LEVEL`
-  overrides `--effort`, and an organization or `maxEffortLevel` cap can lower it.
-- Both have a 1M context window without a suffix. `[1m]` on them is accepted and
-  changes nothing; quote it in a shell (`--model 'opus[1m]'`).
-- Model IDs and availability depend on the provider, region, organization and
-  account. Bedrock uses IDs such as `global.anthropic.claude-opus-5-6`. An ID that
-  works on one account may be refused on another.
-- Anthropic recommends 2.1.354 or later for the 5.6 models (`claude update`). A
-  company launcher has its own release line: do not replace it to reach that number.
-- A started session does not prove which model answered. If it matters, check the
-  model recorded in the session's transcript, and report a fallback as a fallback.
-
-## New task versus follow-up
-
-For a **new task**, confirm the folder rather than guessing between repos. Write
-a complete brief with goal, scope, tests and authorized result handling. Respect
-user-specific commit/push/PR permissions and prohibitions. Finish the brief with:
-`When you finish, end with "result:", "needs input:", or "failed:" and a short outcome.`
-Use `spawn`, then report its ID and branch. Do not wait unless asked.
-
-For **"tell that session to also..."** or an answer to an existing session, use
-`send`, even while it is busy. Do not turn it into a new task. Use a stable request
-ID for the user's action and reuse it on transport retries. Without a key, the
-helper deduplicates identical text for that canonical session. To intentionally
-repeat identical text later, use a new key only for a genuinely new user request.
-Never change keys to evade an `unknown` outcome.
-
-Native `send` is an **unsupported private POSIX bridge**, not an official CLI command.
-On Windows use the agents UI for replies. Spawn, list, status and stop remain
-normal CLI operations there; no POSIX process probes or receipt writes run.
-**Version differences never block a send by themselves** (only a new spawn, above). Claude Code updates
-often, and older sessions keep running under a newer supervisor (the updater may
-even delete their old binary). `doctor` and `send` report the available versions
-and the route. A failed or timed-out `claude --version` is informational; the
-configured CLI must still identify the exact session. `skew: true` is a routing
-condition, not an error: on acceptance, report normal skew and any unreviewed
-structure in one line, not as a failure or a reason to upgrade or restart.
-What decides is the live capability: integer protocol 1 and `carriedPromptsFormat: 1`. A build
-whose reply structure has not been reviewed yet is reported as
-`negotiated-unreviewed-build` (`reviewed_build: false`), not refused.
-
-How a skewed session is reached: the supervisor only queues "next turn" messages
-for a worker of its own build. For a different-build worker the helper sends the
-same request the `claude agents` reply box sends (`route: agents-ui-reply`), once.
-That route treats text like typed input, so it refuses (before saving a receipt)
-text starting with `/` or `!` (`ECOMMAND`), terminal control characters
-(`EMESSAGE`), and a session waiting on a question, permission or dialog
-(`EBLOCKED`, `doctor` shows `send_ready: false`). Rephrase, wait until it is busy
-or idle, or answer in the agents UI. Same-build sessions keep `next-turn-queue`.
-
-Still refused, because sending would be unsafe or impossible: failed negotiation
-(`EPROTO`, including native `2.1.293` without the queue format), a wrong,
-ambiguous, dying, stopped or non-daemon target (`ETARGET`), unsafe or foreign
-socket, key or executable paths (`EPATH`, `EAUTHFILE`, `EPEER`), rejected auth
-(`EAUTH`), a supervisor, worker or worker build that changes mid-request
-(`ECHANGED`), and an absent endpoint (`ENODAEMON`). Do not restart the daemon,
-edit a fingerprint, or downgrade security to make a send work. Use the manual route
-below if blocked. See `reference/compatibility.md` for the policy and proof limits;
-`reference/standalone-compatibility.md` retains the earlier standalone evidence.
-
-## What to report
-
-`accepted: true, queued: true` means the supervisor acknowledged the reply for the
-same ID. For `next-turn-queue`, say **"queued in the existing session"**;
-for `agents-ui-reply`, say **"accepted for the existing session via the agents UI reply route"**.
-The shared `queued` field does not give the agents UI route next-turn semantics.
-Neither acknowledgement means Claude has read it. Native scheduling may combine
-messages in one turn; there is no guaranteed queue position or one turn per message.
-`observed: false` explicitly means unverified.
-The bridge queues ordinary prompt text. It does not answer permission dialogs,
-select a structured question's choice, or execute `/model`, `/stop` and other
-slash commands. Use the agents peek panel or attach for those interactions.
-
-`rejected`/`refused` (exit 4) means it was not accepted. `unknown` (exit 5) means
-it may have arrived. The helper saves an unknown receipt **before sending**,
-never automatically resends, and retains receipt keys without pruning. A
-repeated request returns the existing receipt, not another reply. This is local
-at-most-one-attempt protection, not daemon exactly-once delivery. Changing
-`CC_SESSIONS_STATE`, deleting receipts, a new key or another client defeats that
-protection. For unknown outcomes, inspect the session before any manual action.
-
-When unavailable, give this manual route: open `claude agents`, select the exact
-session, press **Space** to peek, and reply there. Ordinary agents dispatch creates
-new work. Never substitute `--resume`, `--bg --resume`, `stop` plus restart,
-`--force`, an extra session, direct edits to Claude's registry/queue, or an auth
-bypass. A stopped session needs an explicit user decision, not automatic revival.
-
-For status reports, run `overview --json` ONCE and answer from it: the counts,
-then one line per blocked or working session (what it is doing, branch/PR), then
-what finished. Names are only handles. Run `status ID` only for a session the
-person asks about, and read nothing unrelated to the question. `blocked_kind` is
-`question` only when the job recorded one; otherwise it may be awaiting review.
-Report results from transcripts separately from send acknowledgement receipts.
-
-Only background sessions are listed. A `claude` open in a terminal has no ID to send
-to or stop; `overview` counts those as `roster.interactive_not_listed`.
-
-## Legacy migration and safety
-
-The old helper watcher and stop/resume delivery path are retired. `_watch` now
-refuses. Reading `list`, `status` or `queue` never starts or repairs a watcher.
-Legacy pending entries remain disabled history and are never replayed. `stop`
-and explicit `queue --clear` cancel them across recorded copy lineage.
-
-Before replacing an old installation, explicitly retire any already-running old
-watcher processes. New send/stop refuse when a legacy watcher PID or lock is live,
-but cannot disable old code running elsewhere. Do not run old and new helpers
-concurrently. Receipt state defaults to `~/.local/state/claude-code-sessions/`
-(or `$XDG_STATE_HOME/claude-code-sessions`); `CC_SESSIONS_STATE` overrides it.
-Native registry, roster and queue files are never modified by this helper.
-
-The default spawn mode remains `bypass` (`--dangerously-skip-permissions`), which
-runs unattended with the user's file and network permissions. Explain that once,
-and use a stricter mode when requested. Worktrees isolate edits, not permissions.
-Only start requested work in confirmed folders. Keep secrets out of briefs and
-reply text. Delete a session/worktree only with explicit authorization.
+Read these only when needed: `reference/spawn-details.md` (version check, config
+directory, model and effort), `reference/send-details.md` (refusals, unknown outcomes,
+old installations), `reference/compatibility.md` (evidence and limits).
