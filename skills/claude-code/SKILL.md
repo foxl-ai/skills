@@ -80,13 +80,15 @@ supervisor, Claude Code's background service (one read-only ping). Read
   build number and is not compared with a three-part version.
 - `different-build`: the CLI is newer than the supervisor, or they cannot be ordered.
   Normal after an update. The session was started; `warning` has one line about it.
-- `unverified-cli-version`, `unverified-no-supervisor`, `unverified-platform`,
-  `unverified-config-path`: nothing could be compared. The session was started; never
-  call it a match.
+- `unverified-...` (no supervisor, no answer in time, an unknown protocol, a linked or
+  group-writable config directory, an unreadable CLI version, or Windows): nothing could
+  be compared. The session was started. Never call it a match, and do not start it again.
 - Refused with `EVERSION`: the CLI is older than the supervisor, usually because two
   copies are installed. No session was started. Report both versions and let the person
   run `claude update` or choose the newer copy. Never restart the supervisor, stop
   sessions or switch binaries yourself to force a match.
+- Refused with `EPATH` or `EPEER`: the supervisor's socket is not safely this user's own.
+  No session was started. Report it; do not change permissions or ownership to get past it.
 
 It is a preflight, not proof of the new worker's build: an update can land in
 between. Once the session is live, `doctor ID --json` shows its actual version.

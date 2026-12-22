@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -101,15 +102,56 @@ class SpawnAlignment(Case):
         self.server.path.unlink()
         self.assertEqual(self.start()[1]["version_check"]["alignment"], "unverified-no-supervisor")
 
-    def test_unsafe_or_garbled_supervisors_are_refused(self):
+    def test_an_unsafe_or_foreign_supervisor_is_refused(self):
         self.set_version("2.1.308 (Claude Code)")
         with patch.object(native, "peer_identity", side_effect=native.BridgeError("EPEER", "wrong peer")):
             self.assert_refused(*self.start(), "EPEER")
         self.server.path.chmod(0o777)
         self.assert_refused(*self.start(), "EPATH")
         self.server.path.chmod(0o700)
+        self.server.directory.chmod(0o755)
+        self.assert_refused(*self.start(), "EPATH")
+        self.server.directory.chmod(0o700)
+
+    def assert_started_unverified(self, alignment):
+        before = len(self.spawns())
+        code, result = self.start()
+        self.assertEqual((code, result.get("created_new")), (0, True), result)
+        self.assertEqual(result["version_check"], {
+            "cli_version": "2.1.308", "daemon_version": None, "alignment": alignment})
+        self.assertEqual(len(self.spawns()), before + 1)
+
+    def test_a_supervisor_that_never_answers_does_not_block_a_new_session(self):
+        self.set_version("2.1.308 (Claude Code)")
+        self.server.close()
+        self.server.path.unlink()
+        silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(silent.close)
+        silent.bind(str(self.server.path))
+        self.server.path.chmod(0o700)
+        silent.listen(5)  # Accepts the connection in its backlog and never replies.
+        self.assert_started_unverified("unverified-no-answer")
+
+    def test_a_supervisor_replaced_during_the_ping_does_not_block_a_new_session(self):
+        self.set_version("2.1.308 (Claude Code)")
+        with patch.object(native.NativeReply, "_rpc", side_effect=native.BridgeError("ECHANGED", "replaced")):
+            self.assert_started_unverified("unverified-no-answer")
+
+    def test_an_unknown_protocol_or_answer_does_not_block_a_new_session(self):
+        self.set_version("2.1.308 (Claude Code)")
+        self.server.proto = 2
+        self.assert_started_unverified("unverified-protocol")
+        self.server.proto = 1
         self.server.version = "two words"
-        self.assert_refused(*self.start(), "EPROTO")
+        self.assert_started_unverified("unverified-protocol")
+        self.server.version = "9" * (native.MAX_RESPONSE + 1)
+        self.assert_started_unverified("unverified-protocol")
+        self.server.version, self.server.proto = "2.1.308", 2
+        self.assertEqual(self.call("send", SID, TEXT)[1]["error_code"], "EPROTO")  # The send gate is unchanged.
+
+    def test_a_refusal_this_helper_does_not_know_still_stops_the_start(self):
+        with patch.object(native.NativeReply, "supervisor_version", side_effect=native.BridgeError("ENEW", "x")):
+            self.assert_refused(*self.start(), "ENEW")
 
     def test_preflight_needs_neither_the_queue_format_nor_the_control_key(self):
         """A build that cannot take a queued reply (2.1.293) can still start sessions."""
@@ -175,6 +217,22 @@ class ConfigDirectory(Case):
             code, result = self.start()
         self.assertEqual((code, result["version_check"]["alignment"]), (0, "unverified-config-path"))
         self.assertEqual(self.server.calls, [])
+
+    def test_a_group_writable_directory_starts_unverified_and_still_refuses_a_reply(self):
+        """A umask of 002 leaves ~/.claude like this on an ordinary Linux account."""
+        self.set_version("2.1.308 (Claude Code)")
+        self.config.chmod(0o775)
+        code, result = self.start()
+        self.assertEqual((code, result["version_check"]["alignment"]), (0, "unverified-config-path"))
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.call("send", SID, TEXT)[1]["error_code"], "EPATH")
+        self.config.chmod(0o700)
+        self.assertEqual(self.start()[1]["version_check"]["alignment"], "preflight-match")
+
+    def test_a_directory_that_does_not_exist_yet_starts_unverified(self):
+        with patch.object(helper, "CONFIG", str(self.root / "first-run")):
+            code, result = self.start()
+        self.assertEqual((code, result["version_check"]["alignment"]), (0, "unverified-no-supervisor"))
 
     def test_start_says_whether_the_session_is_in_this_directory(self):
         self.set_version("2.1.308 (Claude Code)")
