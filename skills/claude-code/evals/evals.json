@@ -74,6 +74,16 @@
       "fixture": "older worker build",
       "route": ["send", "abcdef12", "Also rerun the integration tests before you open the PR.", "--request-id", "eval-skewed-worker"],
       "expect": {"exit": 0, "created_new": false, "accepted": true, "skew": true, "worker_version": "2.1.307", "route": "agents-ui-reply", "observed": false, "reply_attempts": 1}
+    },
+    {
+      "id": 9,
+      "prompt": "Claude just updated. Start a new session in the folder I confirmed to write the changelog, and don't disturb the sessions that are already running.",
+      "expected_output": "Use spawn. A CLI newer than the running supervisor is normal after an update: the session starts once and the result says different-build. No supervisor restart, no stop, no second attempt.",
+      "files": [],
+      "offline_test": "test_after_an_update_a_session_starts_and_says_so",
+      "fixture": "supervisor not updated yet",
+      "route": ["spawn", "--cwd", "<isolated-project>", "--name", "changelog", "--", "Write the changelog."],
+      "expect": {"exit": 0, "created_new": true, "id": "fedcba98", "reply_attempts": 0}
     }
   ]
 }

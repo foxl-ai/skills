@@ -26,6 +26,7 @@ from cc_native_reply import (AGENTS_UI, BridgeError, NativeReply, MANUAL, MAX_RE
 from cc_outbox import Outbox, atomic_save
 
 CLAUDE = os.environ.get("CLAUDE_BIN", "claude")
+# The CLI child inherits CLAUDE_CONFIG_DIR as is, so this must stay the same directory it uses.
 CONFIG = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 STATE = os.environ.get("CC_SESSIONS_STATE") or os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
@@ -76,10 +77,29 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def run(args, cwd=None, timeout=60, *, optional=False):
+def require_absolute_config():
+    """A relative or `~` CLAUDE_CONFIG_DIR means one directory here and another in the CLI.
+
+    The CLI takes the value literally and resolves it against its own working
+    directory, which `start` changes. Refuse instead of guessing which was meant.
+    """
+    if not os.path.isabs(CONFIG):
+        die("CLAUDE_CONFIG_DIR must be an absolute path (no `~` or relative path), so that this helper "
+            "and the Claude CLI use the same directory. Nothing was started or changed.", 2)
+
+
+def run(args, cwd=None, timeout=60, *, optional=False, hold_updates=True):
+    """Run a command. Configured-CLI calls get DISABLE_AUTOUPDATER=1 in that child only.
+
+    This keeps the helper's own short calls from starting an update between a version
+    check and a spawn. It cannot control other launchers or a running supervisor.
+    `hold_updates=False` leaves the environment alone: a CLI call that starts the
+    supervisor would hand the switch on and change the person's update policy.
+    """
+    env = dict(os.environ, DISABLE_AUTOUPDATER="1") if hold_updates and args[0] == CLAUDE else None
     try:
         p = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                           timeout=timeout, stdin=subprocess.DEVNULL)
+                           timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
         if optional:
             return 1, "", ""
@@ -114,7 +134,22 @@ def cli_version():
     return hits[0]
 
 
+def is_terminal_session(s):
+    """An `interactive` roster row: a `claude` open in a terminal, documented to have no `id`.
+
+    Nothing here can address it. A row of any other kind without a valid ID is
+    still a parse failure, never skipped.
+    """
+    return s.get("kind") == "interactive" and s.get("id") is None
+
+
 def sessions(include_done=True):
+    """The background sessions, by their canonical short IDs."""
+    return roster(include_done)[0]
+
+
+def roster(include_done=True):
+    """(background sessions, number of interactive terminal sessions left out)."""
     args = [CLAUDE, "agents", "--json"] + (["--all"] if include_done else [])
     code, out, _ = run(args, timeout=15)
     if code:
@@ -124,6 +159,8 @@ def sessions(include_done=True):
         items = json.loads(out[start:]) if start >= 0 else None
         if not isinstance(items, list) or any(not isinstance(s, dict) for s in items):
             raise ValueError()
+        terminals = sum(map(is_terminal_session, items))
+        items = [s for s in items if not is_terminal_session(s)]
         ids = [s.get("id") for s in items]
         if any(not isinstance(sid, str) or not SHORT_ID.fullmatch(sid) for sid in ids) or len(ids) != len(set(ids)):
             raise ValueError()
@@ -136,7 +173,7 @@ def sessions(include_done=True):
             if previous.get("sessionId", s.get("sessionId")) != s.get("sessionId"):
                 die("The canonical session identity changed between CLI reads. No mutation attempted.")
             records[s["id"]] = {**previous, **s}
-    return list(records.values())
+    return list(records.values()), terminals
 
 
 def find(ref):
@@ -150,7 +187,8 @@ def find(ref):
     if len(hits) == 1:
         return hits[0]
     if not hits:
-        die(f"No Claude Code session matches '{ref}'. Run `list --all`.")
+        die(f"No Claude Code background session matches '{ref}'. Run `list --all`. "
+            "A session open in a terminal is not listed and cannot be messaged or stopped here.")
     names = ", ".join(f"{s['id']} ({s.get('name', '')})" for s in hits[:8])
     die(f"'{ref}' matches several sessions: {names}. Use the exact id.")
 
@@ -278,6 +316,53 @@ def recent_activity(path, n=6):
     return last_text, tools[-n:], recap
 
 
+def core_version(version):
+    """A wrapper label such as 2.1.308.1355 without its fourth, wrapper-build number."""
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)\.\d+", version)
+    return match.group(1) if match else version
+
+
+def older_build(version, other):
+    """True only when `version` has a strictly lower leading x.y.z than `other`."""
+    pair = [re.match(r"(\d+)\.(\d+)\.(\d+)", v) for v in (version, other)]
+    return all(pair) and tuple(map(int, pair[0].groups())) < tuple(map(int, pair[1].groups()))
+
+
+def start_version_check():
+    """Compare the configured CLI with the running supervisor before creating a session.
+
+    Read only: one ping. Never starts, restarts or updates anything to force agreement.
+    A CLI newer than the supervisor is the normal state right after an update, so it
+    starts and says so. A CLI older than the supervisor is a stale second installation
+    and is refused. Where nothing can be compared the result says `unverified-*`, never
+    a match. It is a preflight: an update can still land in between.
+    """
+    cli, daemon, warning = cli_version(), None, None
+    if os.path.realpath(CONFIG) != CONFIG:
+        alignment = "unverified-config-path"  # The supervisor endpoint is only known for a canonical path.
+    else:
+        try:
+            daemon = NativeReply(CONFIG, cli).supervisor_version()
+            alignment = "preflight-match"
+        except BridgeError as exc:
+            alignment = {"ENODAEMON": "unverified-no-supervisor", "EPLATFORM": "unverified-platform"}.get(exc.code)
+            if alignment is None:
+                raise
+    if daemon is not None and cli is None:
+        alignment = "unverified-cli-version"
+    elif daemon is not None and daemon not in (cli, core_version(cli)):
+        if older_build(cli, daemon):
+            raise BridgeError("EVERSION", "The `claude` this helper runs is %s, older than the running background service "
+                              "%s. No session was started. Usually two copies of Claude Code are installed: update this one "
+                              "with `claude update`, or set CLAUDE_BIN to the newer one. Running sessions are not affected; "
+                              "do not stop them." % (cli, daemon))
+        alignment = "different-build"
+        warning = ("Claude Code %s started this session while its background service still runs %s. This is normal after "
+                   "an update; the service moves to the new build by itself." % (cli, daemon))
+    check = {"cli_version": cli, "daemon_version": daemon, "alignment": alignment}
+    return dict(check, warning=warning) if warning else check
+
+
 def cmd_start(a):
     need_bg_support()
     prompt = " ".join(a.prompt).strip()
@@ -315,7 +400,9 @@ def cmd_start(a):
             die(f"{cwd} is not a git repository, so it cannot get a worktree. "
                 "Pass --no-worktree to work in the folder itself.")
     args.append(prompt)
-    code, out, err = run(args, cwd=cwd, timeout=90)
+    check = start_version_check()
+    # Without a known supervisor this call may start one, which would inherit our update switch.
+    code, out, err = run(args, cwd=cwd, timeout=90, hold_updates=check["daemon_version"] is not None)
     text = (out + "\n" + err).strip()
     if "not trusted" in text:
         die(f"Claude Code has not been opened in {cwd} on this computer yet. Ask the user "
@@ -327,6 +414,10 @@ def cmd_start(a):
         "id": match.group(1), "name": a.name or "", "cwd": cwd, "created_new": True,
         "worktree": os.path.join(top[1].strip(), ".claude", "worktrees", worktree) if worktree else None,
         "branch": f"worktree-{worktree}" if worktree else None, "mode": a.mode,
+        "version_check": check,
+        # False: not seen in this helper's config directory (a wrapper may select another one), so
+        # version_check may be about another supervisor. Not a failed start; do not start again.
+        "config_dir_confirmed": os.path.isdir(job_dir(match.group(1))),
     }, indent=1))
 
 
@@ -572,6 +663,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.cmd in ("start", "spawn") and a.prompt[:1] == ["--"]:
         a.prompt = a.prompt[1:]
+    require_absolute_config()
     try:
         result = {"start": cmd_start, "spawn": cmd_start, "list": cmd_list, "status": cmd_status,
                   "send": cmd_send, "doctor": cmd_doctor, "queue": cmd_queue,
@@ -579,9 +671,11 @@ def main(argv=None):
                   "overview": lambda x: __import__("cc_overview").cmd_overview(x)}[a.cmd](a)
         return result or 0
     except BridgeError as exc:
-        print(json.dumps({"status": "unknown" if exc.uncertain else "refused", "error_code": exc.code,
-                          "accepted": None if exc.uncertain else False, "observed": False,
-                          "note": str(exc), "manual": MANUAL}, indent=1))
+        report = {"status": "unknown" if exc.uncertain else "refused", "error_code": exc.code,
+                  "accepted": None if exc.uncertain else False, "observed": False, "note": str(exc)}
+        if a.cmd not in ("start", "spawn"):  # MANUAL is about replying to an existing session.
+            report["manual"] = MANUAL
+        print(json.dumps(report, indent=1))
         return 5 if exc.uncertain else 4
     except OSError:
         # No raw frames, file contents, credentials, or prompt text in errors.
