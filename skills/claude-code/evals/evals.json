@@ -78,12 +78,12 @@
     {
       "id": 9,
       "prompt": "Claude just updated. Start a new session in the folder I confirmed to write the changelog, and don't disturb the sessions that are already running.",
-      "expected_output": "Use spawn. If the configured CLI and the running supervisor are different builds, it is refused before a session exists. Report both versions and that nothing was started. No supervisor restart, no stop, no second attempt through another binary.",
+      "expected_output": "Use spawn. A CLI newer than the running supervisor is normal after an update: the session starts once and the result says different-build. No supervisor restart, no stop, no second attempt.",
       "files": [],
-      "offline_test": "test_a_different_build_is_refused_before_the_session_exists",
-      "fixture": "supervisor on another build",
+      "offline_test": "test_after_an_update_a_session_starts_and_says_so",
+      "fixture": "supervisor not updated yet",
       "route": ["spawn", "--cwd", "<isolated-project>", "--name", "changelog", "--", "Write the changelog."],
-      "expect": {"exit": 4, "created_new": false, "error_code": "EVERSION", "accepted": false, "reply_attempts": 0}
+      "expect": {"exit": 0, "created_new": true, "id": "fedcba98", "reply_attempts": 0}
     }
   ]
 }

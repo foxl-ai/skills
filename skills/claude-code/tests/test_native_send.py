@@ -628,7 +628,7 @@ class EvalTests(IsolatedCase):
                 self.server.carried_prompts_format = None if fixture == "missing queue capability" else 1
                 self.server.jobs[0]["cliVersion"] = "2.1.307" if fixture == "older worker build" else self.server.version
                 if route[0] in ("spawn", "start"):
-                    version = "2.1.307" if fixture == "supervisor on another build" else self.server.version
+                    version = "2.1.309" if fixture == "supervisor not updated yet" else self.server.version
                     (self.root / "version.txt").write_text(version + " (Claude Code)")
                 if fixture in ("future compatible build", "standalone build"):
                     version = "9.4.2000" if fixture == "future compatible build" else "2.1.300"

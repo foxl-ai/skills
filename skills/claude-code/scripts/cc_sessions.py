@@ -322,14 +322,22 @@ def core_version(version):
     return match.group(1) if match else version
 
 
+def older_build(version, other):
+    """True only when `version` has a strictly lower leading x.y.z than `other`."""
+    pair = [re.match(r"(\d+)\.(\d+)\.(\d+)", v) for v in (version, other)]
+    return all(pair) and tuple(map(int, pair[0].groups())) < tuple(map(int, pair[1].groups()))
+
+
 def start_version_check():
     """Compare the configured CLI with the running supervisor before creating a session.
 
     Read only: one ping. Never starts, restarts or updates anything to force agreement.
-    A known difference refuses the start; where nothing can be compared, the result says
-    `unverified-*`, never a match. It is a preflight: an update can still land in between.
+    A CLI newer than the supervisor is the normal state right after an update, so it
+    starts and says so. A CLI older than the supervisor is a stale second installation
+    and is refused. Where nothing can be compared the result says `unverified-*`, never
+    a match. It is a preflight: an update can still land in between.
     """
-    cli, daemon = cli_version(), None
+    cli, daemon, warning = cli_version(), None, None
     if os.path.realpath(CONFIG) != CONFIG:
         alignment = "unverified-config-path"  # The supervisor endpoint is only known for a canonical path.
     else:
@@ -341,15 +349,18 @@ def start_version_check():
             if alignment is None:
                 raise
     if daemon is not None and cli is None:
-        raise BridgeError("EVERSION", "The configured CLI version could not be read to compare it with the running "
-                          "supervisor %s. No session was started." % daemon)
-    if daemon is not None and daemon not in (cli, core_version(cli)):
-        raise BridgeError("EVERSION", "The configured CLI %s and the running supervisor %s are different builds. No session "
-                          "was started. After an update the supervisor normally moves to the new build by itself, so check "
-                          "`claude daemon status` and try later; if CLAUDE_BIN is a second installation, use the one the "
-                          "supervisor came from. Do not stop sessions or restart the supervisor "
-                          "just to align versions." % (cli, daemon))
-    return {"cli_version": cli, "daemon_version": daemon, "alignment": alignment}
+        alignment = "unverified-cli-version"
+    elif daemon is not None and daemon not in (cli, core_version(cli)):
+        if older_build(cli, daemon):
+            raise BridgeError("EVERSION", "The `claude` this helper runs is %s, older than the running background service "
+                              "%s. No session was started. Usually two copies of Claude Code are installed: update this one "
+                              "with `claude update`, or set CLAUDE_BIN to the newer one. Running sessions are not affected; "
+                              "do not stop them." % (cli, daemon))
+        alignment = "different-build"
+        warning = ("Claude Code %s started this session while its background service still runs %s. This is normal after "
+                   "an update; the service moves to the new build by itself." % (cli, daemon))
+    check = {"cli_version": cli, "daemon_version": daemon, "alignment": alignment}
+    return dict(check, warning=warning) if warning else check
 
 
 def cmd_start(a):

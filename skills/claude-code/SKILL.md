@@ -14,20 +14,20 @@ Use one helper, where `<skill-dir>` is this skill's directory:
 python3 <skill-dir>/scripts/cc_sessions.py <command> ...
 ```
 
-Python 3.8+. All CLI calls use `CLAUDE_BIN` (default `claude`) exactly as configured,
-whether a standalone/native installation or a Toolbox wrapper with its normal
-authentication/settings. Never auto-discover another installation, unwrap Toolbox,
-or change the user's binary, config, provider, auth, or running daemon to make a
-command work. An explicit standalone selection does not change the default.
+Python 3.8+. A normal Claude Code install needs no setup: the helper runs `claude`
+from `PATH` with the person's own login and settings. `CLAUDE_BIN` selects another
+executable, for example a launcher a company provides; use it exactly as configured.
+Never auto-discover another installation, look inside a launcher, or change the
+user's binary, config, provider, auth, or running daemon to make a command work.
 New sessions use supported `--bg` (Claude Code 2.1.284+), with the project's
 existing trust confirmation. Do not bypass trust or permission prompts.
 
 **Same config directory.** The helper reads `CLAUDE_CONFIG_DIR` (default `~/.claude`)
 and the CLI it runs inherits the same value. Each directory has its own supervisor
 and sessions. Set an absolute, canonical path; `~` or a relative path is refused,
-because the CLI takes it literally. If `CLAUDE_BIN` is a wrapper that selects its own
-directory, export `CLAUDE_CONFIG_DIR` with that directory too, or the helper looks
-at another one. Leave it unset if the CLI uses the default.
+because the CLI takes it literally. Most people never set it: leave it unset then. If
+`CLAUDE_BIN` is a launcher that selects its own directory, export `CLAUDE_CONFIG_DIR`
+with that directory too, or the helper looks at another one.
 
 ## Commands
 
@@ -73,16 +73,20 @@ and runs only after the person's answer. Without it the session runs as before
 ## Version check before a new session
 
 Right before `spawn`, the helper compares the configured CLI with the running
-supervisor (one read-only ping). Read `version_check` in the result:
+supervisor, Claude Code's background service (one read-only ping). Read
+`version_check` in the result; mention it to the person only when it needs action:
 
-- `preflight-match`: same build. A wrapper label's fourth number
-  (`2.1.353.2055`) is the wrapper's build and is not compared with a three-part version.
-- `unverified-no-supervisor`, `unverified-platform`, `unverified-config-path`: nothing
-  could be compared. The session was started; say "unverified", not "matched".
-- Refused with `EVERSION`: different builds, or an unreadable CLI version beside a
-  running supervisor. No session was started. Report both versions. After an update
-  the supervisor normally moves to the new build itself; `claude daemon status`
-  shows it. Never restart it, stop sessions or switch binaries to force a match.
+- `preflight-match`: same build. A fourth number (`2.1.353.2055`) is a launcher's own
+  build number and is not compared with a three-part version.
+- `different-build`: the CLI is newer than the supervisor, or they cannot be ordered.
+  Normal after an update. The session was started; `warning` has one line about it.
+- `unverified-cli-version`, `unverified-no-supervisor`, `unverified-platform`,
+  `unverified-config-path`: nothing could be compared. The session was started; never
+  call it a match.
+- Refused with `EVERSION`: the CLI is older than the supervisor, usually because two
+  copies are installed. No session was started. Report both versions and let the person
+  run `claude update` or choose the newer copy. Never restart the supervisor, stop
+  sessions or switch binaries yourself to force a match.
 
 It is a preflight, not proof of the new worker's build: an update can land in
 between. Once the session is live, `doctor ID --json` shows its actual version.
@@ -107,8 +111,8 @@ person's own settings. Do not add either unless the person asks.
 - Model IDs and availability depend on the provider, region, organization and
   account. Bedrock uses IDs such as `global.anthropic.claude-opus-5-6`. An ID that
   works on one account may be refused on another.
-- Anthropic recommends 2.1.354 or later for the 5.6 models. A wrapper has its own
-  release line: do not replace it with a standalone build to reach that number.
+- Anthropic recommends 2.1.354 or later for the 5.6 models (`claude update`). A
+  company launcher has its own release line: do not replace it to reach that number.
 - A started session does not prove which model answered. If it matters, check the
   model recorded in the session's transcript, and report a fallback as a fallback.
 

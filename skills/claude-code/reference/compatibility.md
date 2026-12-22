@@ -43,9 +43,20 @@ type replies into `claude agents` by hand. The policy is now permissive:
 ## Spawn preflight policy (2026-12-22)
 
 A reply goes to a worker that already exists, so skew only picks its route. A new
-session is different: starting one through a CLI that is not the supervisor's build
-can add a skewed worker, which the next-turn queue then cannot reach. So `spawn` compares
-the two first and refuses a known difference with `EVERSION`.
+session can be a skewed worker from the start, which the next-turn queue then cannot
+reach. So `spawn` compares the two first:
+
+- **CLI newer than the supervisor: started, `different-build` with a warning.** Every
+  ordinary installation passes through this state after an update, and Anthropic
+  documents the supervisor moving to the new version by itself. Refusing here would
+  make `spawn` fail where plain `claude --bg` is not documented to. Follow-ups to such
+  a worker use the `agents-ui-reply` route until the builds agree.
+- **CLI older than the supervisor: refused with `EVERSION`.** That is a stale second
+  installation, and the person can fix it with `claude update` or `CLAUDE_BIN`.
+- Same x.y.z with a different suffix cannot be ordered: started, `different-build`.
+- Unreadable CLI version: started, `unverified-cli-version`.
+
+Further rules:
 
 - The ping gets the same socket, peer and protocol 1 checks as a send. It does not
   require `carriedPromptsFormat` (nothing is queued) and does not read the control
@@ -203,6 +214,8 @@ the other, and the fourth number is not part of the supervisor's version.
 - The owner reported Toolbox `2.1.353.2055` answering with
   `global.anthropic.claude-opus-5-6[1m]` at `xhigh`. That is one account and provider,
   not a promise for others, and not something this helper checks or selects.
+- Standalone `2.1.354` used with a `2.1.353` supervisor from another installation:
+  `list`, `overview` and `doctor` worked and reported the difference.
 - Not tested live: a spawn, a reply, an update during a spawn, standalone `2.1.354`
   with its own supervisor, Linux or Windows.
 

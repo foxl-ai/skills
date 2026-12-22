@@ -52,25 +52,39 @@ class SpawnAlignment(Case):
                     "cli_version": cli, "daemon_version": supervisor, "alignment": "preflight-match"})
         self.assertEqual(len(self.spawns()), 3)
 
-    def test_a_different_build_is_refused_before_the_session_exists(self):
+    def test_after_an_update_a_session_starts_and_says_so(self):
+        """An ordinary installation: the CLI updated, its supervisor has not restarted yet."""
         for label, supervisor in (("2.1.354 (Claude Code)", "2.1.353"),
-                                  ("claude 2.1.353.2055 (ASBX Claude Code)", "2.1.354"),
-                                  ("2.1.353 (Claude Code)", "2.1.353.2055"),
-                                  ("2.1.354-beta.1 (Claude Code)", "2.1.354")):
+                                  ("2.2.0 (Claude Code)", "2.1.999"),
+                                  ("2.1.100 (Claude Code)", "2.1.99"),
+                                  ("claude 2.1.354.2060 (ASBX Claude Code)", "2.1.353"),
+                                  ("2.1.354-beta.1 (Claude Code)", "2.1.354"),
+                                  ("2.1.353 (Claude Code)", "2.1.353.2055")):
+            with self.subTest(label=label, supervisor=supervisor):
+                before = len(self.spawns())
+                self.set_version(label)
+                self.server.version = supervisor
+                code, result = self.start()
+                self.assertEqual((code, result["created_new"]), (0, True))
+                self.assertEqual(result["version_check"]["alignment"], "different-build")
+                self.assertIn(supervisor, result["version_check"]["warning"])
+                self.assertEqual(len(self.spawns()), before + 1)
+
+    def test_an_older_second_installation_is_refused_with_the_fix(self):
+        for label, supervisor in (("2.1.293 (Claude Code)", "2.1.354"),
+                                  ("claude 2.1.353.2055 (ASBX Claude Code)", "2.1.354")):
             with self.subTest(label=label, supervisor=supervisor):
                 self.set_version(label)
                 self.server.version = supervisor
                 code, result = self.start()
                 self.assert_refused(code, result, "EVERSION")
+                self.assertIn("claude update", result["note"])
                 self.assertNotIn("manual", result)  # That advice is about replies.
 
-    def test_an_unreadable_cli_version_is_refused_only_when_there_is_something_to_compare(self):
+    def test_an_unreadable_cli_version_starts_unverified(self):
         self.set_version("not-a-version")
         code, result = self.start()
-        self.assert_refused(code, result, "EVERSION")
-        with patch.object(native.NativeReply, "supervisor_version", side_effect=native.BridgeError("ENODAEMON", "x")):
-            code, result = self.start()
-        self.assertEqual(code, 0)
+        self.assertEqual((code, result["version_check"]["alignment"]), (0, "unverified-cli-version"))
         self.assertIsNone(result["version_check"]["cli_version"])
 
     def test_nothing_to_compare_is_unverified_not_a_match(self):
