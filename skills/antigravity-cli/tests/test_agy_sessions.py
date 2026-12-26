@@ -71,6 +71,7 @@ class Base(unittest.TestCase):
         for p in self._procs:
             if p.poll() is None:
                 p.kill()
+            p.wait(timeout=10)
 
     def run_helper(self, *args, env=None, timeout=90):
         p = subprocess.run([sys.executable, "-B", HELPER] + list(args), capture_output=True, text=True,
