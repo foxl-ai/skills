@@ -460,8 +460,11 @@ def cmd_start(a):
     worktree = None
     if not a.no_worktree:
         if in_git:
-            worktree = a.worktree or re.sub(r"[^a-z0-9._-]+", "-", (a.name or "task").lower()).strip("-")[:48]
-            worktree = f"{worktree}-{time.strftime('%m%d-%H%M%S')}"
+            if a.worktree and a.worktree.startswith("-"):
+                die("A worktree name cannot start with '-'. No session was started.", 2)
+            # A name with no ASCII letters (Korean, for example) leaves nothing: "-1229-..." would be read as an option.
+            slug = re.sub(r"[^a-z0-9._-]+", "-", (a.name or "task").lower()).strip("-.")[:48]
+            worktree = f"{a.worktree or slug or 'task'}-{time.strftime('%m%d-%H%M%S')}"
             args += ["-w", worktree]
         elif a.worktree:
             die(f"{cwd} is not a git repository, so it cannot get a worktree. "
