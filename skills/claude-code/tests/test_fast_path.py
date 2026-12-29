@@ -79,6 +79,26 @@ class FastPathTests(IsolatedCase):
             said = self.refused("spawn", "--cwd", str(self.root), "--no-worktree", "--", "task")
         self.assertIn("too long for one command", said)
 
+    def test_korean_display_name_uses_safe_worktree_slug(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        name = "재연결 시 첫 메시지 재표시 수정"
+        code, result = self.call("spawn", "--cwd", str(self.root), "--name", name, "--", TEXT)
+        self.assertEqual(code, 0)
+        self.assertTrue(result["created_new"])
+        self.assertEqual(result["name"], name)
+        args, = self.background_calls()
+        self.assertEqual(args[args.index("-n") + 1], name)
+        slug = args[args.index("-w") + 1]
+        self.assertRegex(slug, r"^task-[0-9]{4}-[0-9]{6}$")
+        self.assertEqual(result["branch"], "worktree-" + slug)
+
+    def test_explicit_option_like_worktree_name_is_not_dispatched(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        with self.assertRaises(SystemExit) as exc:
+            self.call("spawn", "--cwd", str(self.root), "--worktree=-invalid", "--", TEXT)
+        self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(self.background_calls(), [])
+
     def test_project_scopes_every_roster_read(self):
         project = self.root / "project"
         project.mkdir()
